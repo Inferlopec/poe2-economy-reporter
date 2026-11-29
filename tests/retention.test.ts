@@ -4,8 +4,9 @@ import { EventEmitter } from "node:events";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { configure } from "../dist/config.js";
-import { cleanup, remember, recoverReceipts, startRetention, validReceipt } from "../dist/retention.js";
+import { calendarDay, cleanup, remember, recoverReceipts, startRetention, validReceipt } from "../dist/retention.js";
 import { cleanerClient, connectCleaner } from "../dist/retention-bot.js";
 import { deliver, post } from "../dist/delivery.js";
 import { emptyState } from "../dist/model.js";
@@ -55,17 +56,37 @@ test("waiting for approval does not consume today's pass; disabled cleanup does 
   await cleanup(dir, server, config, now, {...bot, ready:()=>true, delete:async()=>"deleted"});
   assert.equal((await entries(dir))[0].status, "deleted");
 }));
-test("failed deletion remains pending, daily attempt survives restart, next day retries", async () => temporary(async dir => {
-  await remember(dir, receipt("x"));
-  let calls = 0;
-  const bot = {ready:()=>true, stop:async()=>{}, delete:async()=> {calls++; throw Error("rate limit or timeout");}};
-  await assert.rejects(cleanup(dir, server, config, now, bot));
-  assert.equal((await entries(dir))[0].status, "pending");
+test("interrupted cleanup resumes the same day and skips persisted deletions", async () => temporary(async dir => {
+  await remember(dir, receipt("first"));
+  await remember(dir, receipt("second"));
+  const attempted = [];
+  const bot = { ready: () => true, stop: async () => {}, delete: async r => {
+    attempted.push(r.messageId);
+    if (attempted.length === 2) throw Error("rate limit or timeout");
+    return "deleted";
+  }};
+  await assert.rejects(cleanup(dir, server, config, now, bot), /rate limit or timeout/);
+  const [deleted, pending] = attempted;
+  await remember(dir, receipt(deleted)); // Receipt recovery preserves terminal status.
+  assert.equal((await entries(dir)).find(r => r.messageId === deleted).status, "deleted");
+  assert.equal((await entries(dir)).find(r => r.messageId === pending).status, "pending");
   await cleanup(dir, server, config, now + 1000, bot);
-  assert.equal(calls, 1);
-  await cleanup(dir, server, config, now + 86400000, {...bot, delete:async()=>"deleted"});
-  await remember(dir, receipt("x")); // Recovery must not undo the terminal marker.
-  assert.equal((await entries(dir))[0].status, "deleted");
+  await cleanup(dir, server, config, now + 2000, bot);
+  assert.deepEqual(attempted, [deleted, pending, pending]);
+  assert.ok((await entries(dir)).every(r => r.status === "deleted"));
+}));
+test("today's legacy attempt marker leaves pending receipts eligible", async () => temporary(async dir => {
+  await remember(dir, receipt("deleted"));
+  const bot = { ready: () => true, stop: async () => {}, delete: async () => "deleted" };
+  await cleanup(dir, server, config, now, bot);
+  const file = (await readdir(dir)).find(name => name.startsWith("retention-day-"));
+  const day = calendarDay(now, config.timezone);
+  await writeFile(join(dir, file), JSON.stringify({ day }));
+  await remember(dir, receipt("pending"));
+  const calls = [];
+  await cleanup(dir, server, config, now, {...bot, delete: async r => { calls.push(r.messageId); return "absent"; }});
+  assert.deepEqual(calls, ["pending"]);
+  assert.deepEqual(JSON.parse(await readFile(join(dir, file), "utf8")), { day, completed: true });
 }));
 test("corrupt receipt is preserved while other messages are cleaned", async () => temporary(async dir => {
   await remember(dir, receipt("bad"));
@@ -92,13 +113,16 @@ test("automatic successful sends retain receipts; unknown and legacy responses c
   assert.equal(legacy.receipt,undefined);
 });
 class FakeBot extends EventEmitter {
-  socket = new EventEmitter();
+  socket = Object.assign(new EventEmitter(), {
+    connected: true,
+    disconnect() { this.connected = false; },
+  });
   permissions = ["read_messages","manage_messages"];
   closed = false;
   behavior = () => {};
   async start() { return new Promise(()=>{}); }
-  async stop() { this.closed = true; }
-  async delete(channel,id) { this.behavior(channel,id); }
+  async stop() { this.closed = true; this.socket.disconnect(); }
+  async delete(channel,id) { return this.behavior(channel,id); }
 }
 test("bot startup does not await approval and emission alone is not deletion acknowledgement", async () => {
   const bot = new FakeBot();
@@ -123,11 +147,15 @@ test("exact missing message is terminal; other errors close session and never co
     bot.behavior=()=>queueMicrotask(()=>bot.socket.emit("chat:error",error));
     const client = cleanerClient(bot); bot.emit("ready",{});
     if(error === "Message not found") assert.equal(await client.delete(receipt("x")),"absent");
-    else { await assert.rejects(client.delete(receipt("x"))); assert.equal(bot.closed,true); }
+    else {
+      await assert.rejects(client.delete(receipt("x")));
+      assert.equal(client.ready(), false);
+      await assert.rejects(client.delete(receipt("next")));
+    }
     await client.stop();
   }
 });
-test("disconnect closes old session before a late error can be attributed to another message", async () => {
+test("disconnect invalidates old session before a late error can be attributed to another message", async () => {
   const bot = new FakeBot(), client = cleanerClient(bot); bot.emit("ready",{});
   const deletion=client.delete(receipt("x"));
   bot.emit("disconnected","network");
@@ -135,21 +163,112 @@ test("disconnect closes old session before a late error can be attributed to ano
   bot.socket.emit("chat:error","Message not found");
   assert.equal(client.ready(),false);
   await assert.rejects(client.delete(receipt("next")));
+  await client.stop();
 });
 test("disabled retention starts no identity, journal or connection", async () => temporary(async dir => {
   await startRetention(configure({},{}),url,dir,emptyState()).stop();
   assert.deepEqual(await readdir(dir),[]);
 }));
 
-test("timeout closes the deletion session and leaves no acknowledgement listeners", async () => {
+test("hung SDK delete still times out and leaves no acknowledgement listeners", async () => {
   const bot = new FakeBot(), client = cleanerClient(bot, 5);
+  bot.behavior = () => new Promise(() => {});
   bot.emit("ready", {});
   await assert.rejects(client.delete(receipt("x")), /timeout/);
-  assert.equal(bot.closed, true);
+  assert.equal(client.ready(), false);
   assert.equal(bot.socket.listenerCount("chat:deleted"), 0);
   assert.equal(bot.socket.listenerCount("chat:error"), 0);
   await assert.rejects(client.delete(receipt("next")));
+  await client.stop();
 });
+test("silent startup expires, explicit approval can wait, and SDK start rejection is surfaced", async () => {
+  const bot = new FakeBot();
+  const client = cleanerClient(bot, 10, 0);
+  assert.match(client.status().message, /join timed out/);
+  await client.stop();
+
+  const awaiting = new FakeBot();
+  const approval = cleanerClient(awaiting, 10, 0);
+  awaiting.emit("waiting");
+  assert.equal(approval.status(), "approval");
+  awaiting.emit("ready");
+  awaiting.permissions = ["read_messages"];
+  assert.equal(approval.status(), "permissions");
+  awaiting.permissions.push("manage_messages");
+  assert.equal(approval.status(), "ready");
+  await approval.stop();
+
+  const rejecting = new FakeBot();
+  rejecting.start = async () => { throw Error("internal SDK details"); };
+  const failed = cleanerClient(rejecting);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(failed.status().message, /SDK start failed/);
+  await failed.stop();
+});
+async function waitFor(check) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (await check()) return;
+    await delay(5);
+  }
+  assert.fail("Retention did not reach the expected state");
+}
+test("idle disconnect replaces the SDK instance even if SDK stop hangs", async () => temporary(async dir => {
+  const bots = [];
+  const cleaner = startRetention(config, url, dir, emptyState(), {
+    intervalMs: 10,
+    connect: async (origin, dataDir) => {
+      assert.equal(origin, server);
+      assert.equal(dataDir, dir);
+      const bot = new FakeBot();
+      bots.push(bot);
+      if (bots.length === 1) bot.stop = () => new Promise(() => {});
+      const client = cleanerClient(bot, 5);
+      bot.emit("ready");
+      return client;
+    },
+  });
+  try {
+    await waitFor(async () => (await readdir(dir)).some(name => /^retention-day-.*\.json$/.test(name)));
+    const first = bots[0];
+    first.emit("disconnected", "transport close");
+    // SDK 0.3.1 supplies channels after rejoining, with no second ready event.
+    first.emit("channels", []);
+    await waitFor(() => bots.length === 2);
+    assert.equal(first.socket.connected, false);
+    assert.equal(bots[1].socket.connected, true);
+  } finally {
+    await cleaner.stop();
+  }
+  assert.equal(bots[1].closed, true);
+}));
+test("scheduled cleanup resumes after losing an in-flight delete acknowledgement", async () => temporary(async dir => {
+  await remember(dir, receipt("retry"));
+  let connections = 0;
+  let deletions = 0;
+  const cleaner = startRetention(config, url, dir, emptyState(), {
+    intervalMs: 10,
+    connect: async () => {
+      const bot = new FakeBot();
+      const connection = ++connections;
+      bot.behavior = () => {
+        deletions++;
+        if (connection === 1) bot.emit("disconnected", "transport close");
+        else bot.socket.emit("chat:error", "Message not found");
+      };
+      const client = cleanerClient(bot);
+      bot.emit("ready");
+      return client;
+    },
+  });
+  try {
+    await waitFor(async () => (await readdir(dir)).some(name => /^retention-day-.*\.json$/.test(name)));
+    assert.equal((await entries(dir))[0].status, "absent");
+    assert.equal(connections, 2);
+    assert.equal(deletions, 2);
+  } finally {
+    await cleaner.stop();
+  }
+}));
 test("corrupt identity is preserved without connecting or generating a replacement", async () => temporary(async dir => {
   const path = join(dir, "gryt-retention-identity.json");
   await writeFile(path, "{broken");

@@ -3,9 +3,9 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { atomic } from "./storage.js";
 import type { Receipt } from "./model.js";
-import type { Deleter } from "./retention.js";
+import { RetentionError, type Cleaner } from "./retention.js";
 
-export async function connectCleaner(server: string, dir: string): Promise<Deleter> {
+export async function connectCleaner(server: string, dir: string): Promise<Cleaner> {
   const path = join(dir, "gryt-retention-identity.json");
   // Existing malformed identities must never silently turn into a different bot.
   try { await stat(path); }
@@ -19,45 +19,86 @@ export async function connectCleaner(server: string, dir: string): Promise<Delet
   return cleanerClient(bot);
 }
 
-export function cleanerClient(bot: GrytBot, timeoutMs = 10000): Deleter {
-  let ready = false;
+export function cleanerClient(bot: GrytBot, timeoutMs = 10000, startupMs = 45000): Cleaner {
+  const startupDeadline = performance.now() + startupMs;
+  let joined = false;
+  let awaitingApproval = false;
   let stopped = false;
+  let failure: RetentionError | undefined;
+  let closing: Promise<void> | undefined;
   let rejectPending: ((e: Error) => void) | undefined;
   let lastDelete = 0;
-  bot.on("ready", () => {
-    ready = true;
-    if (bot.permissions.includes("manage_messages") && bot.permissions.includes("read_messages"))
-      console.log("Retention bot ready");
-    else console.warn("Retention bot needs read_messages and manage_messages; approve permissions in Gryt Server settings → Bots");
+
+  function fail(error: RetentionError) {
+    if (stopped) return;
+    failure ??= error;
+    rejectPending?.(failure);
+  }
+  bot.on("ready", () => { joined = true; });
+  bot.on("waiting", () => {
+    if (joined) fail(new RetentionError("bot lost approval; check Gryt Server settings → Bots"));
+    else awaitingApproval = true;
   });
-  bot.on("waiting", () => { ready = false; console.warn("Retention bot awaiting approval in Gryt Server settings → Bots; Reporter continues normally"); });
-  bot.on("disconnected", () => { ready = false; rejectPending?.(Error("Retention disconnected")); });
+  // In SDK 0.3.1, ready only fires on the first join of an instance.
+  bot.on("disconnected", () => fail(new RetentionError("bot disconnected")));
   bot.on("error", () => {
     // Raw chat errors are handled by the single active deletion below.
-    if (!rejectPending) {
-      ready = false;
-      console.warn("Retention bot connection unavailable; webhook publication continues");
-    }
+    if (!rejectPending) fail(new RetentionError("SDK connection error; check Gryt server logs"));
   });
-  // Approval can take indefinitely: never await start on Reporter's startup path.
-  void bot.start().catch(() => { ready = false; });
-  const stop = async () => {
+
+  // The SDK start promise remains pending during approval. Only a silent join has a deadline.
+  void (async () => bot.start())().catch(() => fail(new RetentionError("SDK start failed; check Gryt connectivity")));
+  function status(): ReturnType<Cleaner["status"]> {
+    if (stopped) return new RetentionError("bot stopped");
+    if (failure) return failure;
+    if (joined) {
+      if (!bot.socket?.connected) return new RetentionError("bot disconnected");
+      return bot.permissions.includes("manage_messages") && bot.permissions.includes("read_messages")
+        ? "ready" : "permissions";
+    }
+    if (awaitingApproval) return "approval";
+    return performance.now() >= startupDeadline
+      ? new RetentionError("bot join timed out; check Gryt connectivity") : "connecting";
+  }
+  async function close() {
+    const socket = bot.socket;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        bot.stop(),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(Error("SDK stop timeout")), Math.min(timeoutMs, 5000));
+        }),
+      ]);
+    } catch (error) {
+      socket?.disconnect();
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  function stop() {
     stopped = true;
-    ready = false;
-    rejectPending?.(Error("Retention stopped"));
-    await bot.stop();
-  };
+    rejectPending?.(new RetentionError("bot stopped"));
+    return closing ??= close();
+  }
+  function readySocket() {
+    const current = status();
+    if (current instanceof RetentionError) throw current;
+    if (current !== "ready" || rejectPending) throw new RetentionError("bot unavailable for deletion");
+    return bot.socket!;
+  }
   return {
-    ready: () => ready && !stopped && bot.permissions.includes("manage_messages") && bot.permissions.includes("read_messages"),
+    status,
+    ready: () => status() === "ready",
     stop,
     delete: async (r: Receipt) => {
-      if (stopped || !ready || !bot.socket || rejectPending) throw Error("Retention unavailable");
+      readySocket();
       // Stay below the verified 30/minute delete limit and spam-score decay.
       const delay = Math.max(0, lastDelete + 3100 - Date.now());
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-      if (stopped || !ready) throw Error("Retention unavailable");
+      const socket = readySocket();
       lastDelete = Date.now();
-      const socket = bot.socket!;
       try {
         return await new Promise<"deleted" | "absent">((resolve, reject) => {
           let settled = false;
@@ -75,17 +116,19 @@ export function cleanerClient(bot: GrytBot, timeoutMs = 10000): Deleter {
           };
           const failed = (error: unknown) => {
             if (error === "Message not found") finish(undefined, "absent");
-            else finish(Error("Retention delete refused"));
+            else finish(new RetentionError("delete refused; check channel access and Gryt server logs"));
           };
-          const timeout = setTimeout(() => finish(Error("Retention delete timeout")), timeoutMs);
+          const timeout = setTimeout(() => finish(new RetentionError("delete acknowledgement timeout")), timeoutMs);
           rejectPending = error => finish(error);
           socket.on("chat:deleted", deleted);
           socket.on("chat:error", failed);
-          void bot.delete(r.conversationId, r.messageId).catch(error => finish(error));
+          void (async () => bot.delete(r.conversationId, r.messageId))().catch(() => {
+            finish(new RetentionError("SDK delete failed; check Gryt connectivity and permissions"));
+          });
         });
       } catch (e) {
         // No late uncorrelated error from this session may affect the next ID.
-        await stop();
+        if (e instanceof RetentionError) fail(e);
         throw e;
       }
     },

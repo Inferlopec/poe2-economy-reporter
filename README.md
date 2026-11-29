@@ -95,7 +95,7 @@ Cleanup runs once per local calendar day, starting as soon as the bot is ready. 
 
 Publication remains webhook-based. The bot never publishes, runs commands or scans channel history. Its private identity (`gryt-retention-identity.json`), per-message journal and daily cleanup markers live in the existing data volume; preserve that volume across upgrades. New publications are tracked even when cleanup is disabled (the default). Older records without channel/time metadata and uncertain deliveries are left untouched. A server change never triggers deletion on the previous server.
 
-Manually deleted messages are recorded as already absent and do not stop cleanup. Other deletion failures close the current session and leave unfinished records for a later day's pass, without interrupting normal reports. Corrupt identity/journal files are preserved with warnings. Do not erase delivery state to repair cleanup. A crash immediately after a manual POST but before its journal write may leave that message untracked; it is never blindly reposted.
+Manually deleted messages are recorded as already absent. On other deletion failures the Reporter reconnects and retries unfinished entries, including on the same day. Corrupt identity/journal files are preserved with warnings. Do not erase delivery state to repair cleanup. A crash immediately after a manual POST but before its journal write may leave that message untracked; it is never blindly reposted.
 
 ## Commands
 
