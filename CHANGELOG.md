@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+- Restore automatic cleanup after Gryt disconnects or the bot SDK fails. The Reporter reconnects with its saved bot identity, bounds SDK waits and logs failures and recovery.
+- Resume interrupted cleanup on the same day. The Reporter skips messages already marked deleted or absent in the journal.
+
+### Upgrade from 0.3.1
+
+Change the image tag in your existing `compose.yaml` to `0.3.2`, run `docker compose pull`, then `docker compose up -d`. Keep your existing data volume and configuration. The Reporter reuses its saved Gryt bot approval and deletion journal.
+
 ## 0.3.1
 
 - Daily reports use the age of the last successful retrieval to decide whether data is fresh. Unchanged market data and valid HTTP 304 responses can keep the report current. Alerts still require a recent content change and distinct confirmations. ([#1](https://github.com/Inferlopec/poe2-economy-reporter/issues/1))
