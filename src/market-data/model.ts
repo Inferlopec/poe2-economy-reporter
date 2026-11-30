@@ -1,4 +1,6 @@
-import { exchange, stash } from "../model.js";
+import { exchange, HOUR, stash } from "../model.js";
+
+export const marketHour = (time: number) => Math.floor(time / HOUR);
 
 export type Source = string;
 export type MarketFamily = "exchange" | "stash";

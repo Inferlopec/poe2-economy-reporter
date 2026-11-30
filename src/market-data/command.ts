@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { HOUR } from "../model.js";
+import { currentLeagueWarmup } from "../market-analytics/service.js";
 import { lock } from "../storage.js";
 import { VERSION } from "../version.js";
 import { MarketCollector, marketHour } from "./collector.js";
@@ -35,7 +36,9 @@ export async function marketCommand(
       }
       const config = await loadMarketConfig();
       const status = store.status();
-      output(JSON.stringify({ version: VERSION, ...status, configuredSources: config.sources,
+      output(JSON.stringify({ version: VERSION, ...status,
+        warmup: status.league ? currentLeagueWarmup(status.league, Date.now(), config.analytics) : null,
+        configuredSources: config.sources,
         databaseBytes: await fileSize(path), walBytes: await fileSize(path + "-wal") }, null, 2));
       return;
     } finally {

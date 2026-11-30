@@ -28,3 +28,7 @@ For a local Node 24 run, use `npm ci`, `npm run build`, and `node dist/cli.js co
 Optional settings are in [config.market.example.yaml](config.market.example.yaml). Copy it to `config.market.yaml`, then uncomment the bind mount in [compose.market.yaml](compose.market.yaml) for Docker. For local runs, `MARKET_CONFIG_PATH` can point to a different file. Set a verified UTC league start using its exact provider ID. Add newly documented category types under `market.additional_sources` when they use a supported overview format.
 
 See [M1 source contracts, coverage and storage results](MARKET_DATA.md) for supported types, the league-reset behavior and the benchmark.
+
+## M2 market analytics
+
+The shared analytics service provides current quotes, history, Daily rankings and Warmup. The market configuration example shows the freshness, ranking and eligibility settings. See [M2 analytics and verification notes](MARKET_ANALYTICS.md) for the comparison rules, gaps and provisional thresholds.

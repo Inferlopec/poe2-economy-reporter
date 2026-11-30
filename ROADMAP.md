@@ -12,7 +12,7 @@ All milestones are required for the planned 0.4.0 release. M8 requires implement
 | ID | Milestone | Main dependency | Status |
 |---|---|---|---|
 | M1 | Market Data | Repository audit | Complete |
-| M2 | Market Analytics | M1 | Planned |
+| M2 | Market Analytics | M1 | Complete |
 | M3 | Fluxer Integration | M1; shared contracts from M2 | Planned |
 | M4 | Daily Reports | M2, M3 | Planned |
 | M5 | Market Commands | M2, M3 | Planned |
@@ -75,6 +75,8 @@ See [M1 implementation and verification notes](MARKET_DATA.md) for the repositor
 - Unit tests cover calculations without external network access; document provisional defaults and open calibration issues.
 
 **Deliverables:** analytics services, Warmup helper, configuration schema for thresholds and ranking, history API, fixtures and tests.
+
+See [M2 implementation and verification notes](MARKET_ANALYTICS.md) for matching tolerance, freshness, ranking and calibration decisions.
 
 ## M3 — Fluxer Integration
 

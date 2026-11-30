@@ -1,4 +1,3 @@
-import { HOUR } from "../model.js";
 import type {
   CurrentLeague, HealthStatus, MarketSource, ResponseMetadata, SourceHealth,
 } from "./model.js";
@@ -7,7 +6,7 @@ import { overviewFingerprint, SourceError } from "./provider.js";
 import type { PoeNinja, ProviderResponse } from "./provider.js";
 import type { MarketStore } from "./store.js";
 
-export const marketHour = (time: number) => Math.floor(time / HOUR);
+export { marketHour } from "./model.js";
 
 function due(previous: SourceHealth | null, hour: number, now: number): boolean {
   return (!previous || previous.hour < hour) && (previous?.nextRequestAt ?? 0) <= now;

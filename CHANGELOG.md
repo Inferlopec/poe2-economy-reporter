@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add M2 market analytics with timestamped Div and Ex conversions, native core rate changes, gap-aware history, configurable Daily rankings, and league Warmup diagnostics.
+
 - Add the M1 market-data collector with automatic trade league selection, hourly public poe.ninja collection, six core rates, and a dedicated SQLite database for the current league.
 - Add configuration for verified UTC league starts and future public category types, plus coverage and source diagnostics.
 

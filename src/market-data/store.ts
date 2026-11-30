@@ -2,8 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import type { StatementSync } from "node:sqlite";
 import { positive } from "../model.js";
 import type {
-  ActivityKind, CurrentLeague, League, MarketItem, MarketOverview, SourceHealth,
+  ActivityKind, CurrentLeague, League, MarketItem, MarketOverview, MarketSource, SourceHealth,
 } from "./model.js";
+import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
@@ -87,7 +88,25 @@ const schema = `
 `;
 
 const currentGeneration = `EXISTS (SELECT 1 FROM current_league WHERE generation = ? AND id = ?)`;
+const catalogFields = `
+  key, source, family, sourceId, name, variant, corrupted, category, marketGroup AS "group",
+  mechanics, iconUrl, detailsId
+`;
+
+type CatalogRow = Omit<MarketItem, "corrupted" | "mechanics"> & {
+  corrupted: 0 | 1 | null;
+  mechanics: string;
+};
+
+function readItem(row: CatalogRow): MarketItem {
+  return {
+    ...row, corrupted: row.corrupted === null ? null : !!row.corrupted,
+    mechanics: JSON.parse(row.mechanics) as MarketItem["mechanics"],
+  };
+}
+
 const observationFields = `
+  l.id AS leagueId, l.generation AS leagueGeneration,
   c.key, c.source, c.family, c.sourceId, o.hour, o.sampleId,
   NULL AS sourceObservedAt, s.fetchedAt, s.httpDate, s.cacheAgeSeconds, s.etag,
   s.fingerprint AS snapshotFingerprint,
@@ -97,13 +116,15 @@ const observationFields = `
 `;
 
 export interface StoredObservation {
+  leagueId: string;
+  leagueGeneration: number;
   key: string;
   source: string;
   family: MarketItem["family"];
   sourceId: string;
   hour: number;
   sampleId: number;
-  sourceObservedAt: null;
+  sourceObservedAt: number | null;
   fetchedAt: number;
   httpDate: number | null;
   cacheAgeSeconds: number | null;
@@ -188,9 +209,21 @@ export class MarketStore {
       .get() as unknown as CurrentLeague | undefined) ?? null;
   }
 
-  sourceHealth(endpoint: string, family: SourceHealth["family"]): SourceHealth | null {
-    return (this.db.prepare("SELECT * FROM polls WHERE endpoint = ? AND family = ? ORDER BY hour DESC LIMIT 1")
-      .get(endpoint, family) as unknown as SourceHealth | undefined) ?? null;
+  sourceHealth(endpoint: string, family: SourceHealth["family"], asOf?: number): SourceHealth | null {
+    const row = asOf === undefined
+      ? this.db.prepare("SELECT * FROM polls WHERE endpoint = ? AND family = ? ORDER BY hour DESC LIMIT 1")
+        .get(endpoint, family)
+      : this.db.prepare(`SELECT * FROM polls WHERE endpoint = ? AND family = ? AND checkedAt <= ?
+        ORDER BY hour DESC LIMIT 1`).get(endpoint, family, asOf);
+    return (row as unknown as SourceHealth | undefined) ?? null;
+  }
+
+  // Consumers materialize their result inside one SQLite read snapshot across a league rollover.
+  readCurrent<T>(read: (league: CurrentLeague) => T): T | null {
+    return this.transaction(() => {
+      const league = this.currentLeague();
+      return league ? read(league) : null;
+    }, false);
   }
 
   private writePoll(health: SourceHealth): void {
@@ -274,33 +307,56 @@ export class MarketStore {
 
   catalog(league: CurrentLeague): MarketItem[] {
     const rows = this.db.prepare(`
-      SELECT key, source, family, sourceId, name, variant, corrupted, category, marketGroup AS "group",
-        mechanics, iconUrl, detailsId
-      FROM catalog WHERE ${currentGeneration} ORDER BY id
-    `).all(league.generation, league.id) as unknown as (Omit<MarketItem, "corrupted" | "mechanics"> & {
-      corrupted: 0 | 1 | null;
-      mechanics: string;
-    })[];
-    return rows.map((row) => ({ ...row,
-      corrupted: row.corrupted === null ? null : !!row.corrupted,
-      mechanics: JSON.parse(row.mechanics) as MarketItem["mechanics"],
-    }));
+      SELECT ${catalogFields} FROM catalog WHERE ${currentGeneration} ORDER BY id
+    `).all(league.generation, league.id) as unknown as CatalogRow[];
+    return rows.map(readItem);
+  }
+
+  item(league: CurrentLeague, key: string): MarketItem | null {
+    const row = this.db.prepare(`
+      SELECT ${catalogFields} FROM catalog WHERE key = ? AND ${currentGeneration}
+    `).get(key, league.generation, league.id) as unknown as CatalogRow | undefined;
+    return row ? readItem(row) : null;
   }
 
   history(league: CurrentLeague, key: string, fromHour = 0, toHour = Number.MAX_SAFE_INTEGER) {
     return this.db.prepare(`
       SELECT ${observationFields}
       FROM catalog c JOIN observations o ON o.itemId = c.id JOIN samples s ON s.id = o.sampleId
-      WHERE c.key = ? AND o.hour BETWEEN ? AND ? AND ${currentGeneration}
+      CROSS JOIN current_league l
+      WHERE c.key = ? AND o.hour BETWEEN ? AND ? AND l.generation = ? AND l.id = ?
       ORDER BY o.hour
     `).iterate(key, fromHour, toHour, league.generation, league.id) as IterableIterator<StoredObservation>;
+  }
+
+  itemObservationsNewestFirst(league: CurrentLeague, key: string, asOf: number) {
+    return this.db.prepare(`
+      SELECT ${observationFields}
+      FROM catalog c JOIN observations o ON o.itemId = c.id JOIN samples s ON s.id = o.sampleId
+      CROSS JOIN current_league l
+      WHERE c.key = ? AND s.fetchedAt <= ? AND l.generation = ? AND l.id = ?
+      ORDER BY o.hour DESC
+    `).iterate(key, asOf, league.generation, league.id) as IterableIterator<StoredObservation>;
+  }
+
+  latestSourceObservations(league: CurrentLeague, source: MarketSource, asOf: number, key?: string) {
+    return this.db.prepare(`
+      SELECT ${observationFields}
+      FROM samples s JOIN observations o ON o.sampleId = s.id JOIN catalog c ON c.id = o.itemId
+      CROSS JOIN current_league l
+      WHERE s.id = (
+        SELECT id FROM samples WHERE endpoint = ? AND family = ? AND fetchedAt <= ?
+        ORDER BY hour DESC LIMIT 1
+      ) AND (? IS NULL OR c.key = ?) AND l.generation = ? AND l.id = ?
+    `).iterate(source.type, source.family, asOf, key ?? null, key ?? null, league.generation, league.id) as IterableIterator<StoredObservation>;
   }
 
   observationsAt(league: CurrentLeague, hour: number) {
     return this.db.prepare(`
       SELECT ${observationFields}
       FROM samples s JOIN observations o ON o.sampleId = s.id JOIN catalog c ON c.id = o.itemId
-      WHERE s.hour = ? AND ${currentGeneration}
+      CROSS JOIN current_league l
+      WHERE s.hour = ? AND l.generation = ? AND l.id = ?
     `).iterate(hour, league.generation, league.id) as IterableIterator<StoredObservation>;
   }
 
@@ -313,17 +369,21 @@ export class MarketStore {
 
   coreRates(league: CurrentLeague, hour: number) {
     const rows = this.db.prepare(`
-      SELECT c.sourceId, o.price * r.unitsPerPrimary AS rate
+      WITH core(sourceId, quote) AS (VALUES ${coreCurrencies.map(() => "(?, ?)").join(", ")})
+      SELECT c.sourceId, o.price, s.priceUnit, r.unitsPerPrimary
       FROM samples s JOIN observations o ON o.sampleId = s.id JOIN catalog c ON c.id = o.itemId
-      JOIN sample_rates r ON r.sampleId = s.id
+      JOIN core ON core.sourceId = c.sourceId
+      LEFT JOIN sample_rates r ON r.sampleId = s.id AND r.quote = core.quote
       WHERE s.endpoint = 'Currency' AND s.family = 'exchange' AND s.hour = ?
-        AND (c.sourceId, r.quote) IN (${coreCurrencies.map(() => "(?, ?)").join(", ")})
         AND ${currentGeneration}
-    `).all(hour, ...coreCurrencies.flatMap(({ id, quote }) => [id, quote]), league.generation,
-      league.id) as { sourceId: string; rate: number | null }[];
-    const rates = new Map(rows.map(({ sourceId, rate }) => [sourceId, rate]));
+    `).all(...coreCurrencies.flatMap(({ id, quote }) => [id, quote]), hour,
+      league.generation, league.id) as {
+      sourceId: string; price: number | null; priceUnit: string | null; unitsPerPrimary: number | null;
+    }[];
+    const observations = new Map(rows.map((row) => [row.sourceId, row]));
     return coreCurrencies.map((currency) => {
-      const rate = rates.get(currency.id);
+      const row = observations.get(currency.id);
+      const rate = row ? toQuote(row.price, row.priceUnit, currency.quote, row.unitsPerPrimary ?? undefined) : null;
       return { ...currency, rate: positive(rate) ? rate : null };
     });
   }

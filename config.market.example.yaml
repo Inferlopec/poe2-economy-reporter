@@ -1,4 +1,5 @@
 market:
+  max_age_hours: 2
   # Map an exact ID from poe.ninja league discovery to its verified UTC start.
   # Use an ISO-8601 string of the form "YYYY-MM-DDTHH:MM:SSZ".
   league_start_by_id: {}
@@ -6,3 +7,50 @@ market:
   additional_sources:
     exchange: []
     stash: []
+
+daily:
+  movers:
+    # A limit applies separately to gainers and losers.
+    currency_movers:
+      min_price_divine: 0
+      min_change_percent: 0
+      min_change_divine: 0
+      min_turnover_divine: 1000
+      limit: 3
+    socketables:
+      min_price_divine: 0.5
+      min_change_percent: 10
+      min_change_divine: 0.2
+      min_turnover_divine: 100
+      limit: 5
+    crafting:
+      min_price_divine: 0.1
+      min_change_percent: 10
+      min_change_divine: 0.05
+      min_turnover_divine: 250
+      limit: 5
+    lineage_supports:
+      min_price_divine: 1
+      min_change_percent: 10
+      min_change_divine: 0.5
+      min_turnover_divine: 100
+      limit: 5
+    popular_uniques:
+      min_price_divine: 1
+      min_change_percent: 10
+      min_change_divine: 0.5
+      min_listings: 50
+      limit: 5
+  # Optional threshold overrides keyed by Runes, SoulCores, or Idols.
+  socketable_overrides: {}
+  boss_fragments_limit: 5
+
+ranking:
+  weights: {percent: 0.40, absolute: 0.35, activity: 0.25}
+
+league_warmup:
+  enabled: true
+  launch_hours: 24
+  early_until_hours: 96
+  stabilization_until_hours: 168
+  multipliers: {launch: 2, early: 2, stabilization: 1.5, established: 1}

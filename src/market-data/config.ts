@@ -1,24 +1,20 @@
 import { readFile } from "node:fs/promises";
 import { parseDocument } from "yaml";
+import { analyticsConfig, settings } from "../market-analytics/config.js";
+import type { AnalyticsConfig } from "../market-analytics/config.js";
 import { record } from "../model.js";
 import { marketSources } from "./model.js";
 import type { MarketFamily, MarketSource } from "./model.js";
 
-interface MarketConfig {
+export interface MarketConfig {
+  analytics: AnalyticsConfig;
   leagueStartById: ReadonlyMap<string, number>;
   sources: readonly MarketSource[];
 }
 
-function mapping(value: unknown, path: string, keys: readonly string[]) {
-  const obj = record(value);
-  const unknown = Object.keys(obj).find((key) => !keys.includes(key));
-  if (unknown) throw Error(`Unknown configuration setting: ${path}${unknown}`);
-  return obj;
-}
-
 export function marketConfig(input: unknown = {}): MarketConfig {
-  const root = mapping(input, "", ["market"]);
-  const market = mapping(root.market === undefined ? {} : root.market, "market.", ["league_start_by_id", "additional_sources"]);
+  const root = settings(input, "", ["market", "daily", "ranking", "league_warmup"]);
+  const market = settings(root.market, "market", ["league_start_by_id", "additional_sources", "max_age_hours"]);
   const leagueStartById = new Map<string, number>();
   for (const [id, value] of Object.entries(record(market.league_start_by_id === undefined ? {} : market.league_start_by_id))) {
     if (!id || id !== id.trim()) throw Error("League starts must use exact, nonempty league IDs");
@@ -32,7 +28,7 @@ export function marketConfig(input: unknown = {}): MarketConfig {
     leagueStartById.set(id, timestamp);
   }
 
-  const additional = mapping(market.additional_sources === undefined ? {} : market.additional_sources, "market.additional_sources.",
+  const additional = settings(market.additional_sources, "market.additional_sources",
     ["exchange", "stash"]);
   const sources = [...marketSources];
   const types = new Set(["leagues", ...sources.map(({ type }) => type.toLowerCase())]);
@@ -49,7 +45,7 @@ export function marketConfig(input: unknown = {}): MarketConfig {
       sources.push({ type, family });
     }
   }
-  return { leagueStartById, sources };
+  return { leagueStartById, sources, analytics: analyticsConfig(root, market) };
 }
 
 export async function loadMarketConfig(explicitPath = process.env.MARKET_CONFIG_PATH) {
