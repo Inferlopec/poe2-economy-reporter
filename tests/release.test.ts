@@ -38,14 +38,14 @@ for (const tag of [
     assert.match(result.stderr, /Release tag must/);
   });
 
-test("version output needs no configuration, webhook, network or production writes", async () => {
+test("version output needs no configuration, bot token, network or production writes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "poe-version-"));
   const original = globalThis.fetch;
   const env = { ...process.env };
   try {
-    process.env.CONFIG_PATH = join(dir, "invalid-or-missing-config.yaml");
+    process.env.MARKET_CONFIG_PATH = join(dir, "invalid-or-missing-config.yaml");
     process.env.DATA_DIR = dir;
-    delete process.env.GRYT_WEBHOOK_URL;
+    delete process.env.FLUXER_BOT_TOKEN;
     globalThis.fetch = async () => {
       throw Error("Network forbidden");
     };

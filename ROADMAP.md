@@ -13,7 +13,7 @@ All milestones are required for the planned 0.4.0 release. M8 requires implement
 |---|---|---|---|
 | M1 | Market Data | Repository audit | Complete |
 | M2 | Market Analytics | M1 | Complete |
-| M3 | Fluxer Integration | M1; shared contracts from M2 | Planned |
+| M3 | Fluxer Integration | M1; shared contracts from M2 | Complete |
 | M4 | Daily Reports | M2, M3 | Planned |
 | M5 | Market Commands | M2, M3 | Planned |
 | M6 | Chase Items | M5, M3 | Planned |
@@ -100,6 +100,8 @@ See [M2 implementation and verification notes](MARKET_ANALYTICS.md) for matching
 - If live access is unavailable, clearly record blocked integration checks; do not claim installed API compatibility.
 
 **Deliverables:** Fluxer transport/gateway, message/attachment abstraction, shared embed helpers, ownership/delivery persistence, integration evidence and tests.
+
+See [M3 integration evidence and test procedure](FLUXER_INTEGRATION.md).
 
 ## M4 — Daily Reports
 

@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { StatementSync } from "node:sqlite";
+import { deliverySchema, DeliveryJournal } from "../fluxer/journal.js";
 import { positive } from "../model.js";
 import type {
   ActivityKind, CurrentLeague, League, MarketItem, MarketOverview, MarketSource, SourceHealth,
@@ -8,7 +9,7 @@ import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
-const schemaVersion = 1;
+const schemaVersion = 2;
 const schema = `
   CREATE TABLE current_league (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -139,6 +140,8 @@ export interface StoredObservation {
 
 export class MarketStore {
   private readonly db: DatabaseSync;
+  readonly delivery: DeliveryJournal;
+  private readonly installedSchema: number;
   private readonly putPoll: StatementSync;
   private readonly putItem: StatementSync;
   private readonly putSample: StatementSync;
@@ -150,16 +153,26 @@ export class MarketStore {
     try {
       this.db.exec("PRAGMA foreign_keys = ON");
       const version = () => this.db.prepare("PRAGMA user_version").get()?.user_version;
-      if (!readOnly && version() === 0) {
+      if (!readOnly && version() !== schemaVersion) {
         this.transaction(() => {
-          if (version() !== 0) return;
-          const tables = this.db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'`).get();
-          if (tables) throw Error("Unversioned database already contains tables");
-          this.db.exec(schema);
+          const installed = version();
+          if (installed === schemaVersion) return;
+          if (installed === 0) {
+            const tables = this.db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'`).get();
+            if (tables) throw Error("Unversioned database already contains tables");
+            this.db.exec(schema);
+          } else if (installed !== 1) {
+            throw Error("Unsupported market database schema version");
+          }
+          this.db.exec(deliverySchema);
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
       }
-      if (version() !== schemaVersion) throw Error("Unsupported market database schema version");
+      const installed = version();
+      if (installed !== schemaVersion && !(readOnly && installed === 1))
+        throw Error("Unsupported market database schema version");
+      this.installedSchema = installed;
+      this.delivery = new DeliveryJournal(this.db);
       if (!readOnly) {
         this.db.exec(`PRAGMA journal_mode = WAL;
           PRAGMA synchronous = FULL;
@@ -390,7 +403,7 @@ export class MarketStore {
 
   status() {
     return this.transaction(() => ({
-      schemaVersion,
+      schemaVersion: this.installedSchema,
       league: this.currentLeague(),
       catalog: this.db.prepare(`
         SELECT source, family, count(*) AS items FROM catalog GROUP BY source, family ORDER BY source

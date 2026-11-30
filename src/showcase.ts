@@ -1,6 +1,4 @@
-import type { Fetch } from "./api.js";
 import { demo } from "./demo.js";
-import { post } from "./delivery.js";
 import { alertPayload, report, split, validate } from "./format.js";
 import { current } from "./market.js";
 import { groups, HOUR } from "./model.js";
@@ -17,7 +15,7 @@ export interface Showcase {
   cases: DemoCase[];
 }
 
-// Exercise the production formatters; only the inputs and visible DEMO labels differ.
+// Keep the historical sample scenarios available for offline previews.
 export function showcase(caseId?: string): Showcase {
   const { c, h, now } = demo();
   const cases: DemoCase[] = [];
@@ -175,51 +173,8 @@ export function showcase(caseId?: string): Showcase {
       `Unknown demo case. Available: ${cases.map((c) => c.id).join(", ")}`,
     );
   return {
-    note: "Synthetic visual-test messages only; no live prices or production state. Inspect each case in the test channel.",
+    note: "Synthetic offline examples using the previous card format.",
     totalMessages: selected.reduce((n, c) => n + c.messages.length, 0),
     cases: selected,
   };
-}
-
-export async function sendShowcase(
-  url: string,
-  suite: Showcase,
-  output: (text: string) => void = console.log,
-  net: Fetch = fetch,
-  wait: (ms: number) => Promise<void> = (ms) =>
-    new Promise((resolve) => setTimeout(resolve, ms)),
-): Promise<boolean> {
-  // Validate the entire selected batch before its first side effect.
-  for (const scenario of suite.cases)
-    for (const payload of scenario.messages) validate(payload);
-  output(
-    JSON.stringify({
-      demo: true,
-      totalMessages: suite.totalMessages,
-      cases: suite.cases.map((c) => c.id),
-    }),
-  );
-  let sent = 0;
-  for (const scenario of suite.cases)
-    for (const [i, payload] of scenario.messages.entries()) {
-      if (sent) await wait(2000);
-      output(
-        JSON.stringify({
-          case: scenario.id,
-          part: i + 1,
-          parts: scenario.messages.length,
-          status: "sending",
-        }),
-      );
-      const result = await post(url, payload, net);
-      output(JSON.stringify({ case: scenario.id, part: i + 1, result }));
-      if (result.kind !== "sent") {
-        output(
-          "Demo stopped without automatic retry. Inspect the test channel before deliberately repeating this case with --case; the entire selected case will be sent again.",
-        );
-        return false;
-      }
-      sent++;
-    }
-  return true;
 }

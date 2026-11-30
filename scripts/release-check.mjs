@@ -21,21 +21,10 @@ if (
   VERSION !== packageJson.version
 )
   throw Error("Package, lockfile and runtime release versions must match");
-const compose = readFileSync(
-  new URL("../compose.yaml", import.meta.url),
-  "utf8",
-);
 const dockerfile = readFileSync(
   new URL("../Dockerfile", import.meta.url),
   "utf8",
 );
-if (
-  !compose.includes(
-    `image: ghcr.io/inferlopec/poe2-economy-reporter:${VERSION}\n`,
-  ) ||
-  !dockerfile.includes(`ARG VERSION=${VERSION}\n`)
-)
-  throw Error(
-    "Compose image and Docker default version must match the release",
-  );
+if (!dockerfile.includes(`ARG VERSION=${VERSION}\n`))
+  throw Error("Docker default version must match the release");
 console.log(`version=${VERSION}`);

@@ -10,7 +10,7 @@ FROM node:24-bookworm-slim
 ARG VERSION=0.3.2
 LABEL org.opencontainers.image.version=$VERSION \
       org.opencontainers.image.source="https://github.com/Inferlopec/poe2-economy-reporter"
-ENV NODE_ENV=production DATA_DIR=/app/data CONFIG_PATH=/app/config.yaml
+ENV NODE_ENV=production DATA_DIR=/app/data
 WORKDIR /app
 RUN mkdir /app/data && chown node:node /app/data
 COPY --from=build --chown=node:node /app/package.json /app/package-lock.json ./

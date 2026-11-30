@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, writeFile, rm, stat, readdir } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configure, webhook } from "../dist/config.js";
+import { configure } from "../dist/config.js";
 import {
   activeSources,
   bossIds,
@@ -12,7 +12,6 @@ import {
   classify,
   coverage,
   current,
-  epoch,
   ingest,
   normalize,
   recentRetrieval,
@@ -28,20 +27,16 @@ import {
   split,
   validate,
 } from "../dist/format.js";
-import { deliver, post } from "../dist/delivery.js";
 import { demo } from "../dist/demo.js";
 import { emptyHistory, emptyState, HOUR, sources } from "../dist/model.js";
-import { localTime, reconcile, recover, scheduled } from "../dist/runtime.js";
 import {
   atomic,
-  historyPath,
   loadHistory,
   loadState,
   lock,
   saveHistory,
   saveState,
 } from "../dist/storage.js";
-import { main } from "../dist/cli.js";
 const c = configure({}, {});
 const now = Date.UTC(2026, 0, 15, 9);
 const fixture = async (s: string) =>
@@ -146,16 +141,6 @@ for (const invalid of [
 ])
   test(`reject config ${JSON.stringify(invalid)}`, () =>
     assert.throws(() => configure(invalid, {})));
-test("webhook validation does not disclose secret", () => {
-  assert.throws(
-    () => webhook({ GRYT_WEBHOOK_URL: "secret" }),
-    (e) => !String(e).includes("secret"),
-  );
-  assert.equal(
-    webhook({ GRYT_WEBHOOK_URL: "https://example.com/api/webhooks/a/b" }),
-    "https://example.com/api/webhooks/a/b",
-  );
-});
 test("source-specific conversion direction and activity", () => {
   const d = raw(100, 200);
   d.core.primary = "exalted";
@@ -322,16 +307,9 @@ test("daily report uses unchanged Unique data and expires by retrieval age", asy
   assert.equal(baseline(currentUnique, h, 24, x)?.at, now - 24 * HOUR);
   assert.ok(!current(h, x, now, usableForAlerts).some((o) => o.source === source));
 
-  const s = emptyState();
-  await scheduled(h, x, s, now, async () => {});
-  assert.equal(s.reports.length, 1);
-  const scheduledReport = s.reports[0]!;
-  assert.equal(scheduledReport.expires, now + HOUR);
-  const output = JSON.stringify(scheduledReport.parts);
+  const output = JSON.stringify(report(h, x, now));
   assert.match(output, /Mageblood/);
   assert.doesNotMatch(output, /STALE \/ INCOMPLETE/);
-  await scheduled(h, x, s, scheduledReport.expires + 1, async () => {}, false);
-  assert.ok(scheduledReport.parts.every((p) => p.status === "canceled"));
 
   const failureAt = now + HOUR / 2;
   const errors = await refresh(
@@ -339,9 +317,6 @@ test("daily report uses unchanged Unique data and expires by retrieval age", asy
   );
   assert.equal(errors.length, 1);
   assert.equal(h.sources[source]!.at, now);
-  const afterFailure = emptyState();
-  await scheduled(h, x, afterFailure, failureAt, async () => {});
-  assert.equal(afterFailure.reports.length, 0);
 });
 test("304 cannot turn a rate-limit placeholder into a fresh source", async () => {
   const x = configure(
@@ -462,7 +437,7 @@ test("percentile ties and singleton", () => {
   assert.equal(percentile([1], 1), 0.5);
   assert.equal(percentile([1, 1, 3], 1), 0.25);
 });
-test("individual confirmation, duplicate, cooldown, repeat-price and restart", () => {
+test("individual confirmation, duplicate, cooldown and repeat-price", () => {
   const { h, c, now } = demo();
   const s = emptyState();
   let out = signals(h, c, s, now);
@@ -476,9 +451,8 @@ test("individual confirmation, duplicate, cooldown, repeat-price and restart", (
   out = signals(h, c, s, now + HOUR);
   assert.ok(out.some((x) => x.source !== "group"));
   reserveSignals(s, out, now + HOUR);
+  assert.ok(out.every(({key}) => s.memory[key]?.lastAt === now + HOUR && !s.memory[key]?.pending));
   assert.equal(signals(h, c, s, now + HOUR).length, 0);
-  recover(s);
-  assert.ok(Object.values(s.memory).every((m) => !m.pending));
 });
 test("alert categories gate item and group alerts and reset only disabled confirmations", () => {
   const { h, c: config, now } = demo({
@@ -556,92 +530,6 @@ test("group denominator rounds upward and rearming persists", () => {
   reserveSignals(s, [group], now + HOUR);
   assert.equal(s.memory[group.key]!.armed, false);
 });
-for (const [status, body, expected] of [
-  [200, { message_id: "m" }, "sent"],
-  [200, {}, "unknown"],
-  [500, {}, "unknown"],
-  [400, {}, "rejected"],
-  [404, {}, "rejected"],
-  [413, {}, "rejected"],
-  [429, { retry_after_ms: 60000 }, "retry"],
-] as const)
-  test(`delivery ${status}/${expected}`, async () => {
-    const result = await post(
-      "https://example.invalid",
-      { text: "test" },
-      fetcher(() => Response.json(body, { status })),
-    );
-    assert.equal(result.kind, expected);
-  });
-test("timeout and interrupted POST become unknown; sending persisted first", async () => {
-  const part = { payload: { text: "t" }, status: "pending" as const };
-  const states: string[] = [];
-  await deliver(
-    part,
-    "x",
-    async () => {
-      states.push(part.status);
-    },
-    now,
-    fetcher(() => {
-      throw Error("secret URL");
-    }),
-  );
-  assert.deepEqual(states, ["sending", "unknown"]);
-  const s = emptyState();
-  s.reports = [
-    {
-      day: "d",
-      league: "L",
-      epoch: "e",
-      expires: now,
-      parts: [{ payload: { text: "t" }, status: "sending" }],
-    },
-  ];
-  recover(s);
-  assert.equal(s.reports[0]!.parts[0]!.status, "unknown");
-});
-test("DST local dates, repeated times and nonexistent local time", () => {
-  assert.deepEqual(localTime(Date.parse("2026-03-29T01:00Z"), "Europe/Riga"), {
-    day: "2026-03-29",
-    time: "04:00",
-  });
-  assert.equal(
-    localTime(Date.parse("2026-10-25T00:30Z"), "Europe/Riga").time,
-    "03:30",
-  );
-  assert.equal(
-    localTime(Date.parse("2026-10-25T01:30Z"), "Europe/Riga").time,
-    "03:30",
-  );
-});
-test("scheduled report dedup survives league switch; cap reservations persist", async () => {
-  const { h, c, now } = demo();
-  const s = emptyState();
-  await scheduled(h, c, s, now, async () => {});
-  assert.equal(s.reports.length, 1);
-  h.league = "New";
-  await scheduled(h, c, s, now, async () => {});
-  assert.equal(s.reports.length, 1);
-  assert.equal(s.reports[0]!.league, "Demo League");
-});
-test("coverage changes cancel unsent parts but preserve delivery and cooldowns", async () => {
-  const { h, c, now } = demo();
-  const s = emptyState();
-  await scheduled(h, c, s, now, async () => {});
-  s.reports[0]!.parts[0]!.status = "sent";
-  s.memory.x = {
-    lastAt: 123,
-    lastPrice: 4,
-    pending: { count: 1, direction: 1, evidence: "e", at: now },
-  };
-  reconcile(s, configure({ sources: { disabled: ["Idols"] } }, {}));
-  assert.equal(s.reports[0]!.parts[0]!.status, "sent");
-  assert.ok(s.reports[0]!.parts.slice(1).every((p) => p.status === "canceled"));
-  assert.equal(s.memory.x.lastAt, 123);
-  assert.equal(s.memory.x.lastPrice, 4);
-  assert.equal(s.memory.x.pending, undefined);
-});
 test("atomic storage, lock contention, corruption retained", async () => {
   const dir = await mkdtemp(join(tmpdir(), "poe-test-"));
   try {
@@ -677,27 +565,6 @@ test("offline demo command cannot fetch or modify production state", async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
-test("daily allowance persists after reservations and restart", async () => {
-  const { h, c, now } = demo();
-  const s = emptyState();
-  s.epoch = epoch(c);
-  s.alerts = Array.from({ length: 3 }, () => ({
-    day: localTime(now, c.timezone).day,
-    expires: now + HOUR,
-    signals: [],
-    part: { payload: { text: "prior" }, status: "unknown" as const },
-  }));
-  signals(h, c, s, now);
-  for (const source of Object.values(h.sources))
-    for (const o of source.observations) {
-      o.evidence += "new";
-      o.at += HOUR;
-    }
-  await scheduled(h, c, s, now + HOUR, async () => {});
-  assert.equal(s.alerts.length, 3);
-  recover(s);
-  assert.equal(s.alerts.length, 3);
-});
 test("unrelated updates cannot confirm a group; stale cycles reset pending", () => {
   const { h, c, now } = demo();
   const s = emptyState();
@@ -714,23 +581,6 @@ test("source disabled data ignored, and Currency baseline survives unrelated map
   assert.ok(!current(h, x, now).some((o) => o.source === "Idols"));
   assert.ok(baseline(o, h, 24, x));
 });
-test("explicit 429 retries reuse the same persisted part", async () => {
-  const part = { payload: { text: "t" }, status: "pending" as const };
-  let calls = 0;
-  const net = fetcher(() => {
-    calls++;
-    return calls === 1
-      ? Response.json({ retry_after_ms: 3000 }, { status: 429 })
-      : Response.json({ message_id: "m" });
-  });
-  await deliver(part, "x", async () => {}, now, net);
-  assert.equal(part.status, "pending");
-  await deliver(part, "x", async () => {}, now + 1000, net);
-  assert.equal(calls, 1);
-  await deliver(part, "x", async () => {}, now + 3000, net);
-  assert.equal(part.status, "sent");
-  assert.equal(calls, 2);
-});
 test("valid JSON with invalid nested delivery state blocks sends", async () => {
   const dir = await mkdtemp(join(tmpdir(), "poe-corrupt-"));
   try {
@@ -740,39 +590,6 @@ test("valid JSON with invalid nested delivery state blocks sends", async () => {
     });
     await assert.rejects(loadState(dir));
   } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-test("check and stored preview are read-only and never contact Gryt", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "poe-readonly-"));
-  const env = { ...process.env };
-  const original = globalThis.fetch;
-  try {
-    const { h, now } = demo();
-    process.env.DATA_DIR = dir;
-    process.env.CONFIG_PATH = join(dir, "missing.yaml");
-    const s = emptyState();
-    s.league = h.league;
-    await saveHistory(dir, h);
-    await saveState(dir, s);
-    const before = await readFile(join(dir, "state.json"), "utf8");
-    const historyBefore = await readFile(historyPath(dir, h.league), "utf8");
-    globalThis.fetch = fetcher(async (url: string, options: RequestInit) => {
-      assert.notEqual(options.method, "POST");
-      if (url.endsWith("/leagues")) return Response.json([{ id: h.league }]);
-      const source = new URL(url).searchParams.get("type")!;
-      return Response.json(await fixture(source));
-    });
-    await main(["check"], () => {});
-    await main(["preview"], () => {});
-    assert.equal(await readFile(join(dir, "state.json"), "utf8"), before);
-    assert.equal(
-      await readFile(historyPath(dir, h.league), "utf8"),
-      historyBefore,
-    );
-  } finally {
-    globalThis.fetch = original;
-    process.env = env;
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -791,62 +608,6 @@ test("currency anchor ratios use the pair, independent of Div-price change", () 
     text,
     /⚪ \*\*0%\*\* \| \*\*800 Div per Mirror\*\* \| Mirror \/ Divine/,
   );
-});
-test("report timer can publish between refreshes without advancing alert evidence", async () => {
-  const { h, c, now } = demo();
-  const s = emptyState();
-  s.epoch = epoch(c);
-  await scheduled(h, c, s, now, async () => {}, false);
-  assert.equal(s.reports.length, 1);
-  assert.equal(Object.keys(s.memory).length, 0);
-  const parts = JSON.stringify(s.reports[0]!.parts);
-  await scheduled(h, c, s, now + 1000, async () => {}, false);
-  assert.equal(JSON.stringify(s.reports[0]!.parts), parts);
-});
-test("manual currency delivery leaves scheduled state and history unchanged", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "poe-manual-"));
-  const env = { ...process.env };
-  const original = globalThis.fetch;
-  try {
-    const { h, now } = demo();
-    const delta = Date.now() - now;
-    for (const source of Object.values(h.sources)) {
-      source.at += delta;
-      source.changed += delta;
-      for (const o of source.observations) o.at += delta;
-    }
-    for (const o of h.observations) o.at += delta;
-    const s = emptyState();
-    s.league = h.league;
-    await saveState(dir, s);
-    await saveHistory(dir, h);
-    process.env.DATA_DIR = dir;
-    process.env.CONFIG_PATH = join(dir, "missing.yaml");
-    process.env.GRYT_WEBHOOK_URL =
-      "https://example.invalid/api/webhooks/test/secret";
-    const before = await readFile(join(dir, "state.json"), "utf8");
-    let posts = 0;
-    globalThis.fetch = fetcher((url: string, options: RequestInit) => {
-      assert.equal(options.method, "POST");
-      posts++;
-      return Response.json({ message_id: "manual", conversation_id: "channel" });
-    });
-    await main(["report-currency"], () => {});
-    assert.equal(posts, 1);
-    const journal = join(dir, "retention-messages");
-    const receipts = await readdir(journal);
-    assert.equal(receipts.length, 1);
-    const receipt = JSON.parse(await readFile(join(journal, receipts[0]!), "utf8"));
-    assert.equal(receipt.messageId, "manual");
-    assert.equal(receipt.conversationId, "channel");
-    assert.equal(receipt.server, "https://example.invalid");
-    assert.equal(receipt.status, "pending");
-    assert.equal(await readFile(join(dir, "state.json"), "utf8"), before);
-  } finally {
-    globalThis.fetch = original;
-    process.env = env;
-    await rm(dir, { recursive: true, force: true });
-  }
 });
 test("first-fetch 429 honors an HTTP-date Retry-After without corrupting state", async () => {
   const x = configure(
@@ -870,21 +631,6 @@ test("first-fetch 429 honors an HTTP-date Retry-After without corrupting state",
 });
 test("unknown inherited config keys are rejected", () =>
   assert.throws(() => configure(JSON.parse('{"__proto__":{}}'), {})));
-test("restart never backfills a queued alert and preserves its reservation", () => {
-  const s = emptyState();
-  s.alerts = [
-    {
-      day: "2026-01-15",
-      expires: now + HOUR,
-      signals: [],
-      part: { payload: { text: "queued" }, status: "pending" },
-    },
-  ];
-  recover(s);
-  assert.equal(s.alerts.length, 1);
-  assert.equal(s.alerts[0]!.part.status, "canceled");
-});
-
 const selectedFragments = [
   ["simulacrum", "Simulacrum"],
   ["cowardly-fate", "Cowardly Fate"],
@@ -981,60 +727,4 @@ test("selected Fragments support top-ten ranking and a confirmed group alert wit
   expected.forEach((o, i) =>
     assert.ok(rows[i]!.endsWith(` | ${o.name}`)),
   );
-});
-
-test("built-in membership updates invalidate old report plans and excluded history", async () => {
-  const added = "origin-core";
-  const ids = bossIds.Fragments!;
-  const index = ids.indexOf(added);
-  const h = emptyHistory("L");
-  const data = await fixture("Fragments");
-  let previousEpoch: string;
-  ids.splice(index, 1);
-  try {
-    previousEpoch = epoch(c);
-    ingest(h, "Fragments", data, now - 24 * HOUR, c);
-    assert.equal(h.observations.find((o) => o.id === added)!.group, null);
-  } finally {
-    ids.splice(index, 0, added);
-  }
-  assert.notEqual(epoch(c), previousEpoch!);
-  ingest(h, "Fragments", data, now, c);
-  assert.equal(
-    baseline(
-      h.sources.Fragments!.observations.find((o) => o.id === added)!,
-      h,
-      24,
-      c,
-    ),
-    undefined,
-  );
-  const state = emptyState();
-  state.epoch = previousEpoch!;
-  state.reports = [
-    {
-      day: "2026-01-15",
-      league: "L",
-      epoch: previousEpoch!,
-      expires: now + HOUR,
-      parts: [
-        { payload: { text: "sent" }, status: "sent", messageId: "m" },
-        { payload: { text: "unknown" }, status: "unknown" },
-        { payload: { text: "pending" }, status: "pending" },
-      ],
-    },
-  ];
-  state.memory.item = {
-    lastAt: now - 1000,
-    lastPrice: 5,
-    pending: { direction: 1, count: 1, evidence: "old", at: now },
-  };
-  reconcile(state, c);
-  assert.deepEqual(
-    state.reports[0]!.parts.map((p) => p.status),
-    ["sent", "unknown", "canceled"],
-  );
-  assert.equal(state.memory.item.lastAt, now - 1000);
-  assert.equal(state.memory.item.lastPrice, 5);
-  assert.equal(state.memory.item.pending, undefined);
 });

@@ -11,12 +11,28 @@ PoE2 Economy Reporter 0.4.0 is planned as a self-hosted TypeScript service for t
 
 See the [specification](SPECIFICATION.md) for product behavior and the [roadmap](ROADMAP.md) for implementation milestones and verification gates. Repository development instructions are in [AGENTS.md](AGENTS.md).
 
-Fluxer installation and configuration instructions will be added with the release candidate.
+## M3 Fluxer bot
+
+M3 combines the price collector and a Fluxer bot in one process and one SQLite volume. The bot answers `!poe help` in the configured command channel. Daily publication, item queries, alerts and automatic message cleanup are later milestones.
+
+1. Add a bot to your community. In the command channel, allow `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, `ATTACH_FILES` and `READ_MESSAGE_HISTORY`. Add `PIN_MESSAGES` in the channel used to test pins. See the [Fluxer permission reference](https://docs.fluxer.com/http-api/permissions/).
+2. Copy [.env.example](.env.example) to `.env`. Set `FLUXER_API_URL` to `endpoints.api_public` from your instance's `/.well-known/fluxer` JSON. Set the bot token, community ID and command channel ID. Set `FLUXER_WEB_URL` if the web client uses a separate origin. Leave `FLUXER_NONCE_VERIFIED_VERSION` unset while deduplication is being verified.
+3. Run the checkout with the dedicated Fluxer Compose project and volume.
+
+   ```sh
+   docker compose up -d --build
+   docker compose logs -f reporter
+   docker compose exec reporter node dist/cli.js market-status
+   ```
+
+For a local Node 24 run, use `npm ci` and `npm run build`. Run `node --env-file=.env dist/cli.js check` to validate configuration offline, then run `node --env-file=.env dist/cli.js start`. A Gateway outage is reported in the logs while the collector keeps running. Docker health reports whether the application can read its database.
+
+[FLUXER_INTEGRATION.md](FLUXER_INTEGRATION.md) records the tested contract, delivery behavior and the disposable-channel test procedure.
 
 
-## M1 market-data collector
+## M1 standalone market-data collector
 
-Build from this checkout to run the market-data milestone with its own SQLite volume.
+Build from this checkout to run the collector by itself with its own SQLite volume.
 
 ```sh
 docker compose -f compose.market.yaml up -d --build

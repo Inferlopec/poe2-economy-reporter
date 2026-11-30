@@ -205,21 +205,3 @@ export async function loadConfig(
   if (doc.errors.length) throw Error("Invalid YAML configuration");
   return configure(doc.toJS() ?? {});
 }
-export function webhook(env = process.env, key = "GRYT_WEBHOOK_URL"): string {
-  const raw = env[key];
-  try {
-    const u = new URL(raw || "");
-    if (
-      !["http:", "https:"].includes(u.protocol) ||
-      u.username ||
-      u.password ||
-      u.search ||
-      u.hash ||
-      !/^\/api\/webhooks\/[^/]+\/[^/]+$/.test(u.pathname)
-    )
-      throw Error();
-    return u.href;
-  } catch {
-    throw Error(`${key} must be a complete Gryt incoming webhook URL`);
-  }
-}

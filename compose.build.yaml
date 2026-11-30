@@ -1,3 +1,0 @@
-services:
-  reporter:
-    build: .

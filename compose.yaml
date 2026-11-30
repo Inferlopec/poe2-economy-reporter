@@ -1,15 +1,24 @@
+name: poe2-economy-reporter-fluxer
 services:
   reporter:
-    image: ghcr.io/inferlopec/poe2-economy-reporter:0.3.2
+    build: .
     restart: unless-stopped
     environment:
-      GRYT_WEBHOOK_URL: ${GRYT_WEBHOOK_URL:-}
-      GRYT_TEST_WEBHOOK_URL: ${GRYT_TEST_WEBHOOK_URL:-}
-      TZ: ${TZ:-Europe/Riga}
+      FLUXER_API_URL: ${FLUXER_API_URL:-}
+      FLUXER_WEB_URL: ${FLUXER_WEB_URL:-}
+      FLUXER_BOT_TOKEN: ${FLUXER_BOT_TOKEN:-}
+      FLUXER_GUILD_ID: ${FLUXER_GUILD_ID:-}
+      FLUXER_MARKET_CHANNEL_ID: ${FLUXER_MARKET_CHANNEL_ID:-}
+      FLUXER_NONCE_VERIFIED_VERSION: ${FLUXER_NONCE_VERIFIED_VERSION:-}
+      DATA_DIR: /app/data
     volumes:
-      - reporter-data:/app/data
-      # Uncomment after creating config.yaml:
-      # - ./config.yaml:/app/config.yaml:ro
-    stop_grace_period: 45s
+      - reporter-fluxer-data:/app/data
+      # - ./config.market.yaml:/app/config.market.yaml:ro
+    healthcheck:
+      test: ["CMD", "node", "dist/cli.js", "market-status", "--health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10s
+    stop_grace_period: 3m
 volumes:
-  reporter-data:
+  reporter-fluxer-data:

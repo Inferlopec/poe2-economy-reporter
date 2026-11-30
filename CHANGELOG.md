@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a Fluxer bot with `!poe help`, Rich Embeds, PNG replacement and a durable message delivery journal. Hourly collection continues during Fluxer outages.
+- Replace the previous transport and deployment configuration with a dedicated Fluxer Compose project and SQLite volume.
+
 - Add M2 market analytics with timestamped Div and Ex conversions, native core rate changes, gap-aware history, configurable Daily rankings, and league Warmup diagnostics.
 
 - Add the M1 market-data collector with automatic trade league selection, hourly public poe.ninja collection, six core rates, and a dedicated SQLite database for the current league.
