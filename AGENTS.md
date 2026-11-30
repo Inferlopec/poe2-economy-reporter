@@ -1,212 +1,67 @@
-# AGENTS.md — PoE2 Economy Reporter
+# Repository instructions
 
-## 1. Project context
+## Project and sources of truth
 
-PoE2 Economy Reporter 0.4.0 is a player-oriented market reporter for self-hosted Fluxer.
-It collects PoE2 market data from poe.ninja, stores current-league history, publishes daily reports and alerts, and supports item queries and a shared watchlist.
+PoE2 Economy Reporter targets one active Path of Exile 2 trade league, one Fluxer bot, one application container, and persistent SQLite storage. Priorities are data correctness, safe lifecycle behavior, useful output, stability, maintainability, and operational simplicity.
 
-Priorities, in order: data correctness, safe lifecycle behavior, useful player-facing output, stability, maintainability, and operational simplicity.
-The application targets one active league, one bot, one application container, and a persistent SQLite database.
-The application uses Fluxer exclusively.
+- [Product specification](docs/SPECIFICATION.md): approved behavior, defaults, and open decisions.
+- [Roadmap](docs/ROADMAP.md): active milestones and acceptance criteria. A roadmap item is not authorization to start it.
+- [README](README.md): current setup and user-facing operation.
+- [Integration contracts](docs/integrations/README.md): verified poe.ninja and Fluxer behavior.
+- [Decisions](docs/decisions/README.md): implementation choices that affect product behavior.
+- [Verification records](docs/verification/README.md): dated test and live-integration evidence.
+- Existing code and tests show implementation state; they do not override approved requirements.
 
-## 2. Sources of truth
+Read the relevant specification and roadmap sections before implementation. If requirements conflict, identify the conflict and propose the smallest resolution. Keep agreed behavior, provisional defaults, and unverified external contracts distinct. Do not invent API facts or interpret fixtures and mock values as live contracts.
 
-- `AGENTS.md`: repository-wide instructions and development guardrails.
-- `SPECIFICATION.md`: approved product requirements, initial defaults, and unresolved technical assumptions.
-- `ROADMAP.md`: milestone ordering, deliverables, test gates and acceptance criteria.
-- `README.md`: installation, configuration, commands and operation.
-- `CHANGELOG.md`: user-visible changes and version history.
-- Existing code/tests: current implementation evidence, not authority to override approved product requirements.
+## Engineering constraints
 
-Read the relevant sections of the specification and roadmap before editing.
-Follow the user's explicit task; do not interpret a roadmap as authorization to implement all milestones.
-If requirements conflict, identify the conflict and propose the smallest resolution. Do not silently rewrite requirements.
-Distinguish agreed product behavior, provisional configuration defaults, and unverified external contracts.
-Record material implementation decisions, particularly those left open in the specification.
-Do not treat example schemas, mock prices or approximate visual layouts as actual API payloads.
+- Retain TypeScript, Node.js, SQLite, and the existing deployment shape. Do not add services or perform unrelated rewrites.
+- Preserve conceptual boundaries between providers, normalization, storage, analytics, use cases, transport, and presentation. Reuse suitable code.
+- Keep collection and storage working through Fluxer outages. SQLite is authoritative; Fluxer messages are recoverable projections.
+- Keep source-specific payloads inside adapters. Validate external input and use explicit domain types outside them.
+- Bound retries, timeouts, concurrency, queues, chart size, and query results. Support graceful shutdown and restart recovery.
+- Validate configuration centrally. Keep secrets in environment variables; never commit or log them.
+- Keep internal time in UTC and use configured `Europe/Riga` for local schedules and display. Handle DST explicitly.
 
-## 3. Architecture
+### Data and lifecycle invariants
 
-- Retain the existing TypeScript / Node.js stack and compatible project tooling.
-- Use SQLite and a persistent volume; no PostgreSQL, Redis, message broker or additional service by default.
-- Prefer one application container and a small set of explicit, testable modules.
-- Reuse existing code that meets the new requirements; avoid a wholesale rewrite solely for aesthetic reasons.
-- Keep source adapters, normalization, storage, analytics, application use cases, transport and presentation separate.
-- Use one normalized catalog and one implementation of price/time/eligibility/ranking calculations.
-- Make Daily, Alerts, Market and Chase independent consumers of market data.
-- Keep collection and storage operational during Fluxer outages.
-- DB state is authoritative; Fluxer messages are recoverable projections.
-- Keep source-specific response structures inside adapters. Use validated domain types outside them.
-- Prefer pure functions for calculations and thin interfaces at external I/O boundaries.
-- Do not require a separate web server for charts unless approved after evidence that it is necessary.
-- No legacy data migration, multi-league support or prior-league market archives.
-- Remove obsolete Gryt runtime and webhook paths as part of the relevant milestones.
+- Never replace missing prices, rates, activity, or history with zero; never mix leagues or source-defined variants.
+- Preserve identity, provenance, units, metric meaning, and observation time. Do not claim listings are sales or monetary turnover is trade count/quantity. Do not invent an activity window.
+- Do not forward-fill or interpolate gaps, confirm signals from stale repeated responses, or convert old prices using current rates when timestamped rates are required.
+- Separate complete collection from publication eligibility. Apply approved eligibility before ranking; do not force-fill lists or silently tune thresholds, weights, or membership.
+- Only validated current-league discovery may trigger rollover. Keep league start metadata separate from league selection.
+- Persist delivery intent and state needed for idempotency, cooldowns, quotas, watchlists, and cleanup. Ambiguous sends remain ambiguous until reconciled.
+- Delete only known bot-owned messages. Preserve active Chase cards and the pinned index; a user deletion is a projection failure. Do not bypass Fluxer cleanup by deleting backing storage objects.
 
-The module boundaries are conceptual, not a required directory layout. Inspect the repository before choosing names or moving files. Avoid speculative abstractions and duplicate services.
+### External services
 
-## 4. Development workflow
+- Verify poe.ninja fields, identity, coverage, and league semantics against primary documentation and sanitized real fixtures. Partial source failure must not invalidate healthy sources.
+- Use one Fluxer bot through REST and Gateway; no webhooks or separate retention bot. Verify installed-server behavior, use least permissions, honor rate limits, suppress mentions, and distinguish confirmed absence from access or network errors.
+- A mock cannot establish installed-server permissions, undocumented API behavior, or physical attachment reclamation. Use authorized disposable resources for live checks; never run destructive or load-heavy checks against production storage or channels.
 
-Before implementation:
+## Development workflow
 
-1. Inspect the existing repository, current branch and working tree; preserve user changes.
-2. Identify the requested task and current milestone, read its dependencies and acceptance criteria.
-3. Locate reusable modules, tests, configuration and relevant API evidence.
-4. Identify missing contracts and risky state transitions; choose a minimal implementation plan.
-5. For uncertain requirements, document the assumption or ask the owner when a material product/scope decision is needed. Do not invent external facts.
+1. Inspect the branch, working tree, relevant code/configuration/tests, and current milestone. Preserve user changes.
+2. Make only the requested cohesive change. Do not advance to another milestone without instruction.
+3. Add or update focused tests with behavior changes. Prefer fixtures, fake clocks, temporary databases, and mock transports; live checks are explicit integration work.
+4. Run relevant tests, typecheck, build, and lint when configured. Inspect the diff and report actual results, assumptions, and limitations. Do not weaken tests to pass.
+5. Do not create commits, tags, releases, publish images, or deploy without explicit authorization.
 
-During implementation:
+## Documentation rules
 
-- Change only what is needed for the assigned task.
-- Keep the project buildable; use small cohesive changes rather than unrelated refactoring.
-- Add or update tests alongside the behavior, including regression and negative cases.
-- Treat live API access as an explicit integration test, not a dependency of normal unit tests.
-- Update configuration examples and documentation when behavior or schema changes.
-- Do not move to the next milestone without instruction.
+- Keep exactly one canonical home for each fact. Link to it instead of copying detailed rules into several documents.
+- Keep `README.md` focused on the behavior available in the current checkout, setup, commands, and links to deeper references. Mark planned features as planned.
+- Keep the specification for approved product behavior and clearly labeled provisional defaults/open decisions. When a decision is made, update its status and remove stale proposal language.
+- Keep the roadmap focused on current status and unfinished work. Summarize completed milestones and link to their verification record; do not retain completed task logs in the active plan.
+- Keep integration documents to current contracts and operating procedures. Put dated probe results, tested versions, sample IDs, and benchmark outputs in `docs/verification/`.
+- Put material implementation choices in `docs/decisions/`. Keep the changelog for user-visible changes, not implementation diaries.
+- Update links and relevant examples when moving or changing documentation. Use English, consistent names/units/statuses, and specific dates for time-sensitive evidence.
+- Never present an unverified claim or a test as successful without evidence. Distinguish current behavior from future scope.
 
-After implementation:
+## Completion report
 
-- Run relevant tests, type checking, build and lint if configured.
-- Inspect the final diff for unrelated edits, secrets, generated files and stale documentation.
-- Report actual results, assumptions and unresolved issues. Never claim tests were run if they were not.
-- Do not create commits, tags, releases, images in registries or production deployments without explicit authorization.
-
-## 5. Code and configuration quality
-
-- Use TypeScript strict mode where compatible; narrow unknown inputs at boundaries. Avoid `any` unless justified locally.
-- Favor readable domain names, small cohesive functions and explicit errors.
-- Validate configuration centrally at startup; give actionable errors for invalid values.
-- Keep operational knobs and agreed numerical thresholds configurable; do not scatter magic numbers across modules.
-- Preserve numerical precision for calculations; round only at presentation boundaries.
-- Keep time in UTC internally. Use configured `Europe/Riga` by default for local scheduling, quota days and display.
-- Handle DST with timezone-aware logic; elapsed league age is independent of local calendar boundaries.
-- Use transactions, parameterized SQL, indexes and explicit schema versions. Keep migrations scoped to the application database schema.
-- Bound retries, timeouts, concurrency, queues, chart size and query results. Use cancellable I/O and graceful shutdown.
-- Prefer maintained dependencies already in the project; justify new dependencies by concrete requirements.
-- Keep configuration secrets in environment variables; never commit real tokens, log auth headers or print secret values.
-- Use comments to explain non-obvious reasoning and invariants, not to restate code.
-- Keep UI text and docs in English; consistent naming, units, and statuses.
-
-## 6. Market data integrity (non-negotiable)
-
-- Do not substitute zero for missing prices, activity, rates or history.
-- Do not combine observations from different leagues or different source-defined variants.
-- Do not infer custom equipment variants, corruption prices or roll-specific valuations.
-- Store stable identity, provenance, observation time, denomination and metric semantics.
-- Distinguish fetch time, source observation time and message update time.
-- Do not treat repeated stale source responses as independent fresh confirmations.
-- Do not calculate movement from an invalid or stale current price; a valid historical reference is allowed at its own timestamp.
-- Do not silently interpolate or forward-fill missing observations; show `N/A` or an explicit gap.
-- Do not use current exchange rates to retroactively convert historical observations if timestamped rates are required.
-- Do not treat listing count as trade count, sales, demand or proven liquidity.
-- Do not treat monetary turnover as traded quantity or number of transactions.
-- Do not assign a turnover time window or denomination without source evidence.
-- Do not sum overlapping rolling turnover windows as if they were independent volume observations.
-- Keep complete current-league collection separate from automatic-publication filters; Uncut Skill/Spirit Gems are limited to levels 19–20.
-- Apply approved eligibility before ranking. Do not artificially fill top lists or compare group-relative scores as if they were globally calibrated.
-- Do not silently tune economic thresholds, ranking weights or mechanic membership to obtain desired output.
-- Do not equate activity growth with increased farm profitability.
-- Maintain a distinction between item unavailability, insufficient history, stale data and source outage.
-- Only validated current-league discovery can trigger a destructive league reset. Keep the league start time separate from the selection used for rollover.
-
-## 7. External API rules
-
-### poe.ninja
-
-- Verify actual PoE2 endpoints, field meanings, variant identity, league metadata and coverage.
-- Use sanitized real fixtures and validate input schemas. Handle optional or changed fields safely.
-- Record unverified fields and unsupported categories rather than fabricating contracts.
-- Apply bounded retry/backoff and source-specific health handling; partial failure must not invalidate healthy sources.
-- Never infer a new league or absent item from an error or incomplete response.
-
-### Fluxer
-
-- One bot via REST API and Gateway; no Webhooks and no separate retention bot.
-- Verify installed-version endpoints, payloads, gateway events, permission names, message links and limits.
-- Use least required permissions; do not request Administrator by default.
-- Honor rate-limit headers and retry-after; distinguish transient failure, authorization error and confirmed 404.
-- Do not assume HTTP success implies physical attachment deletion.
-- Persist delivery intent and use verified idempotency or durable reconciliation for ambiguous POST outcomes. Verify history access before using absence to recreate a message.
-- Avoid duplicate sends, pins and watchlist cards; document any residual platform limitations on exactly-once behavior.
-- Suppress mentions in bot-generated and user-derived content. Do not add unsolicited pings.
-- Use native Rich Embeds; do not promise arbitrary text colors or fixed inline column layout.
-- Do not use guessed source/item URLs, icons or attachment references.
-- Never run destructive or load-heavy integration tests against production channels/storage without explicit authorization.
-
-## 8. Lifecycle and persistence invariants
-
-- Persist the complete current-league hourly history until verified rollover.
-- League reset must remove old market data, alert state and watchlist; preserve deployment configuration.
-- Journal outstanding bot-owned remote deletions so cleanup can resume after failure without archiving old price data.
-- Daily must publish on schedule with available valid data even if some sources fail; source recovery alone is not a new Daily run.
-- Persist delivery IDs, confirmation/cooldown/quota state and watchlist state across restarts. Preserve quota and signal reservations for ambiguous sends as specified.
-- Watchlist identity is a source item variant, not a display name. Duplicate add must not change its initial price or date.
-- Removing a Chase entry is an explicit state change; reconciliation must never resurrect it.
-- A manually deleted active card or index is a projection failure, not a request to stop tracking.
-- Serialize or otherwise make competing add/remove/refresh/reset operations race-safe.
-- Never delete user-authored messages or unrelated messages. Retention uses known bot-owned IDs only.
-- Protect active Chase cards and pinned index from TTL cleanup.
-- Keep market history unaffected by message TTL or watchlist removal.
-- Test real attachment reclamation on authorized representative self-hosted Fluxer before declaring hourly PNG replacement production-safe.
-- Do not bypass platform cleanup by deleting arbitrary backing storage objects.
-
-## 9. Testing
-
-Use the existing test framework if suitable. Prefer reproducible fixtures, fake clocks, temporary SQLite databases and mock transports. Do not rely on arbitrary sleep or live production services for deterministic tests.
-
-| Level | Focus |
-|---|---|
-| Unit | Price/rate math, history, filters, ranking, thresholds, warmup, cooldown, search |
-| Integration | SQLite, provider contracts, transport, configuration and chart generation |
-| Lifecycle | Restart, partial failure, reconciliation, league reset and retention |
-| Regression | Previously accepted milestones and fixed bugs |
-| Fixtures | Sanitized representative API responses and malformed/partial inputs |
-| Mock market | Synthetic economic changes, low activity, outliers, turnover growth |
-| Live integration | Installed Fluxer behavior, permissions, attachments and physical cleanup |
-
-Minimum scenarios to cover as relevant:
-
-- League startup, unknown start metadata, day 1/2/5/8 warmup boundaries and safe rollover.
-- Sharp price rise/fall, below-floor items, low activity, missing rates/history and stale source responses.
-- Deterministic ranking, ties, extreme outliers and small groups.
-- Partial/all-source outage, Fluxer outage, retries, ambiguous delivery, local-day/DST boundaries.
-- Exact/partial/fuzzy search, variants, invalid selection, cross-user selection isolation.
-- Watchlist cap, duplicate add, concurrent removal/refresh, manually deleted card/index, restart recovery.
-- Alert confirmation, cooldown, message quotas, suppression and no retrospective bursts.
-- Retention owner isolation and active-card protection; retry and restart of pending cleanup.
-- Chart gaps, bounded rendering, attachment replacement and actual object reclamation.
-
-Use mocks for protocol behavior and real authorized tests for claims about installed services. A passing mock does not verify physical storage, undocumented API fields, or real permissions.
-Do not disable tests or reduce assertions merely to pass a build. Report pre-existing failures separately from introduced failures.
-
-## 10. Operational requirements
-
-- Persistent Docker volume; clean installation with independent new instance data.
-- Healthcheck, graceful termination, restart recovery and bounded resource consumption.
-- Health should distinguish internal failure from external degradation; do not create an outage-driven restart loop.
-- Structured logs with component/source/league/item/message context and useful error reasons, without secrets or excessive per-item noise.
-- Document diagnostics for version, config validation, coverage/freshness, current league/phase, database/storage, delivery, retention and watchlist state.
-- Keep CLI conventions where practical. Do not introduce an unrelated CLI redesign.
-- Keep experimental Mechanic Activity publication disabled for the initial rollout. Review test feedback and provider evidence before enabling it.
-- Measure actual database/attachment storage; investigate unexpected growth and document reclamation behavior.
-- Record confirmed source/Fluxer versions and integration results. Keep setup instructions reproducible.
-- Do not silently alter configuration defaults or production data during testing.
-
-## 11. Restrictions
-
-Without explicit authorization, do not:
-
-- Change the technology stack, add external services, or implement an unrelated architecture rewrite.
-- Expand the current milestone or add out-of-scope functionality.
-- Reintroduce Gryt, webhooks, multi-league history, target-price alerts, personal notifications, generic category price-trend alerts, or role-based Chase restrictions.
-- Change approved report groups, limits, alert thresholds, retention or user-facing formats.
-- Invent API endpoints, fields, response semantics, league dates or successful test results.
-- Suppress errors, hide blockers, or treat an unverified external behavior as guaranteed.
-- Overwrite user changes, reset a production database, delete unrelated files, run destructive Git commands or expose secrets.
-- Create commits, tags, releases, registry publications or deploy changes without instruction.
-
-## 12. Completion report and definition of done
-
-Return a concise report in this format:
+For project implementation work, report:
 
 ```text
 Milestone:
@@ -225,4 +80,4 @@ Remaining work:
 - ...
 ```
 
-A task is done only when the requested scope and relevant acceptance criteria are met, code builds, appropriate tests pass, regression risk is addressed, required documentation is updated, and limitations are disclosed. If an external check cannot be performed, state what remains unverified and mark the corresponding gate blocked. Do not describe a partial milestone as complete.
+A task is complete only when its requested scope and acceptance criteria are met and limitations are disclosed. If an external gate cannot be checked, say what remains unverified and mark that gate blocked.

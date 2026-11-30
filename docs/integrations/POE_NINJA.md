@@ -1,11 +1,3 @@
-# M1 market data
-
-## Repository audit
-
-M1 reuses the TypeScript and Node 24 toolchain, the provider category constants, the existing reduced provider fixtures, and reviewed catalog IDs from the 0.3 series. It also reuses the directory writer lock, npm checks, and the non-root Docker image build. Node's bundled SQLite driver avoids a new native dependency.
-
-The 0.3 runtime uses fixed or permissive league discovery, converts prices during normalization, filters collection by report coverage, and retains seven days of JSON history. Its conditional retrieval path appends newly timestamped copies on HTTP 304. Those behaviors are unsafe for the new market lifecycle and history. The M1 collector has an independent CLI entry and a dedicated volume. M3 replaces transport and retains the standalone collector. Release packaging is tracked in M10.
-
 ## Verified poe.ninja contract
 
 The live probe on **2026-11-30** selected `Forbidden Rites` and obtained nonempty HTTP 200 JSON from all 23 documented PoE2 overview types. Both families received the exact league ID as a query parameter. The collector persisted 1,298 catalog entries and observations from that pass. [poe.ninja public API reference](https://poe.ninja/docs/api)
@@ -52,22 +44,6 @@ The 2026-11-30 capture is represented by reduced public response fixtures under 
 - Only a valid eligible first discovery entry switches the market league. Rollover clears prior market state and selects the new generation in one transaction. In-flight writes and old generation reads cannot cross that boundary. Configuration stays outside the market data. The collector uses a five-minute stale writer lock and the Compose service allows three minutes for shutdown so a synchronous large reset has time to finish. The later lifecycle milestone integrates bot-owned message cleanup and states that do not exist in M1.
 - The collector introduced `PRAGMA user_version = 1`. M3 adds the Fluxer journal at schema version 2. Writes use parameterized operations, foreign keys, WAL with full synchronization and automatic checkpoints at 1,000 pages. The 8 MiB journal size limit applies when SQLite reuses or truncates the WAL. Large transactions or a long-lived reader can temporarily exceed it. Use the dedicated volume for `market.sqlite` and its sidecar files. Rollover returns database pages to SQLite's freelist for reuse in the next league. It does not shrink the database file at rollover. An offline SQLite `VACUUM` can reclaim host filesystem space if the saved high-water mark needs to be reduced.
 
-## Storage benchmark
+## Verification history
 
-Run the workload with production schema and inserts on the target filesystem.
-
-```sh
-npm run build
-mkdir -p data
-TMPDIR="$PWD/data" node scripts/benchmark-market.mjs
-```
-
-The benchmark uses 5,000 variants distributed across the 23 source types in proportions derived from response fixtures. It generates changed prices and activity for 120 days of hourly collection, checks actual row counts, times indexed hourly and per-item full history queries, and measures WAL and free pages after rollover. Its database is temporary.
-
-The final schema was exercised on local WSL ext4 with Node 24.22.2. The 30-day run at 5,000 items produced **3,600,000 observations**, close to a 120-day run at the 1,298-item live catalog size (3,738,240 observations). The database occupied **171.9 MiB** after checkpoint. Warm median reads over seven runs took **13.56 ms** for 5,000 rows from one hour and **1.21 ms** for 720 rows of one item's history. The observed WAL reached **12.5 MiB** during collection and **119.2 MiB** during the rollover transaction. The 20.82-second rollover removed all observations and left 43,993 of 44,004 database pages reusable.
-
-The full 120-day run used the same sample, observation and index layout before the catalog's mechanic membership field was finalized. It wrote **14,400,000 observations** at 5,000 items and 2,880 hours. The checkpointed database occupied **696.2 MiB**. The warm median was **12.50 ms** for 5,000 rows from one hour and **4.98 ms** for 2,880 rows of full item history. WAL reached **12.6 MiB** during routine writes and **523.0 MiB** at rollover. Rollover took **92.87 seconds**, removed all observations and left 178,206 of 178,217 pages reusable. Allow disk headroom for the database and transient rollover WAL together. Rollover timings depend on the storage device and concurrent load.
-
-## Verification
-
-The local regression suite passed 171 tests. The collector was exercised against the live public overview endpoints with an isolated database. On Linux Docker Engine 29.9.3, the verification script seeded a disposable named volume via the collector with public fixtures while networking was disabled. Restarting the same container verified the stored league, prices and six core rates on that volume.
+See [M1 repository and storage verification](../verification/M1-market-data.md) for the implementation audit, benchmark method, measured results, and container restart check.

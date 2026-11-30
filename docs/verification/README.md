@@ -1,0 +1,9 @@
+# Verification records
+
+These records preserve dated test runs, live-service probes, and measured benchmarks. They show what was checked at that time; they are not guarantees about later code or upgraded services.
+
+- [M1 market data and storage](M1-market-data.md) — source collection, benchmark method/results, and container persistence check.
+- [M2 market analytics](M2-market-analytics.md) — regression results and replay of the captured market data.
+- [Fluxer, Daily, and Market checks (2026-11-30)](2026-11-30-fluxer.md) — installed build, Gateway/REST behavior, rendering, nonce probe, and sample messages.
+
+Current external contracts and repeatable procedures are in [integration guides](../integrations/README.md).

@@ -1,6 +1,6 @@
-# M2 market analytics
+# Market analytics decisions
 
-The analytics service reads the M1 catalog, hourly observations, source health and per-sample exchange rates within one SQLite read snapshot. The schema stays at version 1. M1 continues to own collection and rollover. The 0.3 Gryt formatter and runtime still use their legacy path until the transport and consumer milestones replace them.
+The analytics service reads the market catalog, hourly observations, source health, and per-sample exchange rates within one SQLite read snapshot. Collection and league rollover remain the market-data layer’s responsibility.
 
 ## Price, freshness and history
 
@@ -12,7 +12,7 @@ The analytics service reads the M1 catalog, hourly observations, source health a
 
 ## Eligibility and order
 
-The checked-in [configuration example](config.market.example.yaml) contains the initial thresholds from the specification. `daily.movers.<group>.limit` caps each direction separately. `daily.boss_fragments_limit` caps the turnover list. Limits accept integers from 0 to 100. The six Core Currency rows form a fixed list because each has a required quote and order.
+The checked-in [configuration example](../../config.market.example.yaml) contains the initial thresholds from the specification. `daily.movers.<group>.limit` caps each direction separately. `daily.boss_fragments_limit` caps the turnover list. Limits accept integers from 0 to 100. The six Core Currency rows form a fixed list because each has a required quote and order.
 
 - A move passes every configured minimum. The price test uses the greater of the current and reference Div prices. Activity comes from the valid current snapshot. Each group has one activity unit. The absolute and percent limits are evaluated before ranking. A tolerance of one floating-point epsilon at the price scale preserves inclusive comparisons at decimal boundaries.
 - Currency Movers uses the provisional proposal in the specification. The additional price, percent and absolute floors default to zero. A nonzero valid move and at least 1,000 Div turnover are required. This remains a calibration decision.
@@ -24,10 +24,8 @@ The checked-in [configuration example](config.market.example.yaml) contains the 
 
 Warmup uses elapsed UTC hours from verified start metadata belonging to the exact active league. The default boundaries are 24, 96 and 168 hours, with multipliers of 2, 2, 1.5 and 1. Day numbers use elapsed 24-hour periods, independent of DST. An unknown start yields no phase and blocks alert eligibility when Warmup is enabled. Disabling Warmup restores the normal price alert multiplier. The mechanic age gate still requires verified day 8 or later. Warmup has no effect on collection, Daily eligibility or manual reads.
 
-`MarketAnalytics` provides `daily(now)`, `coreRates(now)`, `item(variantKey, now)` and `history(variantKey, period, now)` for future consumers. The normal `market-status` command exposes Warmup diagnostics from the same helper. The collector and consumers share the [market configuration](config.market.example.yaml).
+`MarketAnalytics` provides `daily(now)`, `coreRates(now)`, `item(variantKey, now)` and `history(variantKey, period, now)` to Daily and Market consumers. The normal `market-status` command exposes Warmup diagnostics from the same helper. The collector and consumers share the [market configuration](../../config.market.example.yaml).
 
-## Evidence
+## Verification history
 
-The regression suite passed 181 tests, including pure cases, the captured poe.ninja currency fixture and synthetic hourly changes in temporary SQLite databases. A read-only replay of the M1 live capture used 1,298 observations from one hour of Forbidden Rites. It produced six core quotes and five Boss Fragments in turnover order. The replay returned no 24h changes. Real 24h mover calibration remains open pending a longer independent time series.
-
-The example configuration loaded through `market-status` on the original M1 database. The Docker build and named-volume restart check passed on Linux Docker Engine 29.9.3.
+See [M2 analytics verification](../verification/M2-market-analytics.md) for dated test and replay results.

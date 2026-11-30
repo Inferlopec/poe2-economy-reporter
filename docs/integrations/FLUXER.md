@@ -1,0 +1,31 @@
+# Fluxer integration guide
+
+## Verified installation
+
+The self-hosted instance was verified on 2026-11-30, build `2026.1130.3209`. Recheck version-specific behavior after server upgrades. Detailed REST, Gateway, rendering, Daily, Market, and same-nonce results are in the [dated Fluxer verification record](../verification/2026-11-30-fluxer.md).
+
+## Delivery and permissions
+
+- The bot uses `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, `ATTACH_FILES` and `READ_MESSAGE_HISTORY`. Add `PIN_MESSAGES` where pinning is needed. The author can edit and delete its own messages. [Fluxer permissions](https://docs.fluxer.com/http-api/permissions/) · [Message routes](https://docs.fluxer.com/http-api/messages/)
+- REST uses the configured public base and Bot authentication. Requests have an eight-second timeout. Reads retry transient failures and requests respect route, global and slowmode cooldowns. Mutations can retry a definitive rate-limit refusal within the request budget. A timed-out or failed write can be ambiguous. [Fluxer rate limits](https://docs.fluxer.com/topics/rate-limits/)
+- Schema v2 adds `fluxer_delivery` to `market.sqlite`. A v1 market database upgrades transactionally on writer startup. The journal scopes each intent by API base and bot ID. It stores the destination, payload hash, nonce, original eligibility deadline and eventual message ID and delivery time. A send is marked `unknown` immediately before network I/O. The first embed footer or final content line contains the stable marker also used after edits.
+- Reconciliation checks up to 20 unresolved deliveries and up to three pages of 50 recent messages per pass. It requires a unique marker in a message from the authenticated bot. Missing or duplicated markers leave the outcome `unknown`. For a known message, only an explicit `UNKNOWN_MESSAGE` with verified effective history access and a repeated 404 can establish absence. A network failure, forbidden response or ambiguous history result preserves the journal entry.
+- If the installed server's nonce behavior and window are verified, set `FLUXER_NONCE_VERIFIED_VERSION` to that build. A repeated eligible intent can retry the identical payload and nonce only when the configured build was observed for the first attempt and still matches. The retry deadline leaves a 10-second margin inside the documented five-minute window. Keep the setting unset when the installed build or window is unknown. Exactly-once delivery remains limited by server nonce behavior and the messages visible in bounded history. [Fluxer nonce contract](https://docs.fluxer.com/http-api/messages/#create-message)
+- Every create and edit supplies an empty mention allowlist. The formatting helper escapes untrusted text before incorporating it into Markdown. A chart edit submits only the new PNG in the replacement attachment list and keeps the original message ID. Physical attachment reclamation is the M9 storage gate. [Fluxer message edits](https://docs.fluxer.com/http-api/messages/#modify-message)
+
+## Repeat the disposable-channel check
+
+Run the probe with a bot installed in a disposable channel and the required permissions:
+
+```sh
+npm run build
+FLUXER_API_URL=https://fluxer.inferlo.xyz/api \
+FLUXER_GUILD_ID=1573304726764650496 \
+FLUXER_MARKET_CHANNEL_ID=1576970160328146944 \
+FLUXER_TEST_CHANNEL_ID=1576970160328146944 \
+node --env-file=.env.fluxer-test scripts/fluxer-smoke.mjs
+```
+
+When the script logs `awaiting_help`, send `!poe help` from a human account in the test channel. Inspect the response in the Fluxer client. The probe deletes its own attachment test message; the help response remains for visual inspection. Pinning can leave a Fluxer-generated system notice. The probe uses a temporary journal and reports its location if cleanup is unresolved. Use `--rest-only` to repeat REST checks without starting a Gateway session.
+
+For the recorded results from this procedure, see the [verification record](../verification/2026-11-30-fluxer.md).

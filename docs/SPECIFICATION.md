@@ -339,16 +339,16 @@ Separate product decisions from unresolved implementation details:
 
 | Item | Status |
 |---|---|
-| Exact PoE2 endpoints, stable identities, coverage, core item names | Verify with documentation and real response fixtures |
-| Current league and start date | Use poe.ninja economy league discovery for selection. Verify any automatic start-time provider and support a league-ID-keyed UTC fallback. |
-| Turnover unit/window and listing count semantics | Verify; prerequisite to reliable mechanic alerts |
-| Fluxer Gateway, REST version, permissions, pin/edit/upload and limits | Verify installed version; no guessed contract |
-| Physical attachment reclamation | Mandatory real-server test; blocked if no access |
-| Numerical thresholds and score weights | Initial configurable values; calibrate on observed data |
-| Robust normalization, cross-category alert ordering, historical matching tolerance | Engineering decisions; document/test before use |
-| Currency Movers Daily extra filters, Boss Fragment alert floor | Not fully specified; proposals in sections 4 and 9 |
-| Mechanic cohort coverage/minimum observations, member mapping | Validate and document; no signals from inadequate evidence |
-| Delivery retry/catch-up boundaries and ambiguous POST recovery | Document bounded behavior and verified guarantees |
-| Real storage footprint and SQLite reclamation | Benchmark; no fixed storage size guarantee |
+| poe.ninja endpoints, identities, coverage, core item IDs | Verified against public responses on 2026-11-30; see the [source contract](integrations/POE_NINJA.md). |
+| League selection and start time | Selection by provider league ID is verified. poe.ninja does not return a start time; exact-ID UTC configuration is supported. Automatic start-time discovery remains unresolved. |
+| Turnover and listing semantics | Turnover denomination and listing-count meaning are verified. The aggregation window and overlap semantics remain unknown; this blocks live Mechanic Activity. |
+| Fluxer Gateway, REST, permissions, and payload limits | Verified on build `2026.1130.3209`; recheck after server upgrades. See the [integration guide](integrations/FLUXER.md) and [verification record](verification/2026-11-30-fluxer.md). |
+| Physical attachment reclamation | Not verified. Remains a hard M9/release gate; an HTTP success is not proof of storage cleanup. |
+| Numerical thresholds and score weights | Configurable initial defaults; calibration on a longer real market series remains open. |
+| Ranking normalization and historical matching tolerance | Implemented and recorded in [analytics decisions](decisions/MARKET_ANALYTICS.md). Cross-group alert ordering is for M7. |
+| Currency Movers Daily floors and Boss Fragment alert floor | Currency Movers uses the documented provisional defaults. Boss Fragment alert eligibility remains unresolved for M7. |
+| Mechanic cohort and coverage rules | Unresolved; define and validate in M8 before enabling publication. |
+| Delivery retry, catch-up, and ambiguous POST recovery | Bounded behavior is implemented and documented; platform guarantees remain limited to tested nonce and history behavior. |
+| SQLite footprint and reclamation | Benchmarked on local WSL ext4; results are historical and hardware-dependent. See [M1 verification](verification/M1-market-data.md). |
 
-`ROADMAP.md` defines sequencing and gates. `AGENTS.md` defines development rules.
+The [roadmap](ROADMAP.md) defines sequencing and gates. [AGENTS.md](../AGENTS.md) defines repository development and documentation rules.
