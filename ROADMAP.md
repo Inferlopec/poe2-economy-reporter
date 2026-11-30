@@ -1,6 +1,6 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: planned (no implementation or test execution is implied).
+Status: see the milestone table.
 Scope authority: `SPECIFICATION.md`. Agent rules: `AGENTS.md`.
 
 ## Delivery strategy
@@ -11,7 +11,7 @@ All milestones are required for the planned 0.4.0 release. M8 requires implement
 
 | ID | Milestone | Main dependency | Status |
 |---|---|---|---|
-| M1 | Market Data | Repository audit | Planned |
+| M1 | Market Data | Repository audit | Complete |
 | M2 | Market Analytics | M1 | Planned |
 | M3 | Fluxer Integration | M1; shared contracts from M2 | Planned |
 | M4 | Daily Reports | M2, M3 | Planned |
@@ -48,6 +48,8 @@ Dependencies indicate functional prerequisites, not permission to delay safety-c
 - Confirmed API contracts and unresolved coverage are documented. Do not claim unavailable source groups are supported. M1 can be blocked if current league selection or required price sources cannot be validated. Missing start-time metadata uses the documented fallback. Unverified mechanic turnover semantics prevent M8 live enablement.
 
 **Deliverables:** provider(s), normalized domain model, SQLite persistence, collector/scheduler foundation, league discovery/reset foundation, fixtures, source-contract notes and tests.
+
+See [M1 implementation and verification notes](MARKET_DATA.md) for the repository audit, verified provider contract, operational limits and storage benchmark.
 
 ## M2 — Market Analytics
 

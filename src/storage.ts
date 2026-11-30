@@ -44,17 +44,17 @@ export async function loadState(dir: string): Promise<State> {
   if (raw === undefined) return emptyState();
   return stateSchema(raw);
 }
-export async function lock(dir: string): Promise<() => Promise<void>> {
+export async function lock(dir: string, staleMs = 30_000): Promise<() => Promise<void>> {
   await mkdir(dir, { recursive: true });
   try {
     return await lockfile.lock(join(dir, "writer"), {
       realpath: false,
-      stale: 30000,
+      stale: staleMs,
       update: 10000,
     });
   } catch {
     throw Error(
-      "Another scheduled writer holds the data directory lock; after a crash allow 30 seconds for recovery.",
+      `Another scheduled writer holds the data directory lock; after a crash allow ${staleMs / 1000} seconds for recovery.`,
     );
   }
 }

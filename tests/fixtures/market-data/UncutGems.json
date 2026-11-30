@@ -1,0 +1,121 @@
+{
+  "core": {
+    "rates": {
+      "exalted": 402.3,
+      "chaos": 13.11
+    },
+    "primary": "divine",
+    "secondary": "chaos",
+    "items": [
+      {
+        "id": "divine",
+        "name": "Divine Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png",
+        "category": "Currency",
+        "detailsId": "divine-orb"
+      },
+      {
+        "id": "exalted",
+        "name": "Exalted Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png",
+        "category": "Currency",
+        "detailsId": "exalted-orb"
+      },
+      {
+        "id": "chaos",
+        "name": "Chaos Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lSZXJvbGxSYXJlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/c0ca392a78/CurrencyRerollRare.png",
+        "category": "Currency",
+        "detailsId": "chaos-orb"
+      }
+    ]
+  },
+  "lines": [
+    {
+      "id": "uncut-skill-gem-19",
+      "primaryValue": 0.0552,
+      "volumePrimaryValue": 2.45
+    },
+    {
+      "id": "uncut-spirit-gem-18",
+      "primaryValue": 0.1087,
+      "volumePrimaryValue": 3.26
+    },
+    {
+      "id": "uncut-spirit-gem-19",
+      "primaryValue": 1.34,
+      "volumePrimaryValue": 25.5
+    },
+    {
+      "id": "uncut-skill-gem-18",
+      "primaryValue": 0.002348,
+      "volumePrimaryValue": 0.1057
+    },
+    {
+      "id": "uncut-skill-gem-20",
+      "primaryValue": 8.73,
+      "volumePrimaryValue": 333.3
+    },
+    {
+      "id": "uncut-spirit-gem-20",
+      "primaryValue": 13.4,
+      "volumePrimaryValue": 281.3
+    },
+    {
+      "id": "uncut-support-gem-4",
+      "primaryValue": 1,
+      "volumePrimaryValue": 5.17
+    }
+  ],
+  "items": [
+    {
+      "id": "uncut-skill-gem-19",
+      "name": "Uncut Skill Gem (Level 19)",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9VbmN1dFNraWxsR2VtIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/97f0ceba15/UncutSkillGem.png",
+      "category": "UncutGems",
+      "detailsId": "uncut-skill-gem-level-19"
+    },
+    {
+      "id": "uncut-spirit-gem-18",
+      "name": "Uncut Spirit Gem (Level 18)",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9VbmN1dFNraWxsR2VtQnVmZiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/ab25e9aa3b/UncutSkillGemBuff.png",
+      "category": "UncutGems",
+      "detailsId": "uncut-spirit-gem-level-18"
+    },
+    {
+      "id": "uncut-spirit-gem-19",
+      "name": "Uncut Spirit Gem (Level 19)",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9VbmN1dFNraWxsR2VtQnVmZiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/ab25e9aa3b/UncutSkillGemBuff.png",
+      "category": "UncutGems",
+      "detailsId": "uncut-spirit-gem-level-19"
+    },
+    {
+      "id": "uncut-skill-gem-18",
+      "name": "Uncut Skill Gem (Level 18)",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9VbmN1dFNraWxsR2VtIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/97f0ceba15/UncutSkillGem.png",
+      "category": "UncutGems",
+      "detailsId": "uncut-skill-gem-level-18"
+    },
+    {
+      "id": "uncut-skill-gem-20",
+      "name": "Uncut Skill Gem (Level 20)",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9VbmN1dFNraWxsR2VtIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/97f0ceba15/UncutSkillGem.png",
+      "category": "UncutGems",
+      "detailsId": "uncut-skill-gem-level-20"
+    },
+    {
+      "id": "uncut-spirit-gem-20",
+      "name": "Uncut Spirit Gem (Level 20)",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9VbmN1dFNraWxsR2VtQnVmZiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/ab25e9aa3b/UncutSkillGemBuff.png",
+      "category": "UncutGems",
+      "detailsId": "uncut-spirit-gem-level-20"
+    },
+    {
+      "id": "uncut-support-gem-4",
+      "name": "Uncut Support Gem (Level 4)",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvR2Vtcy9VbmN1dFN1cHBvcnRHZW0iLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/d1ffe1c951/UncutSupportGem.png",
+      "category": "UncutGems",
+      "detailsId": "uncut-support-gem-level-4"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ coverage
 .env
 .env.*
 config.yaml
+config.market.yaml
 data
 *.log
 tests

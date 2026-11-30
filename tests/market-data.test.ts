@@ -1,0 +1,434 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { HOUR } from "../dist/model.js";
+import { MarketCollector, marketHour } from "../dist/market-data/collector.js";
+import { marketConfig } from "../dist/market-data/config.js";
+import { marketSources } from "../dist/market-data/model.js";
+import { normalizeOverview, overviewFingerprint, PoeNinja, validateLeagueList } from "../dist/market-data/provider.js";
+import { MarketStore } from "../dist/market-data/store.js";
+import { coreCurrencies, publicationGroup } from "../dist/market-data/taxonomy.js";
+
+const fixture = async (name, recent = true) => JSON.parse(await readFile(new URL(
+  `./fixtures/${recent ? "market-data/" : ""}${name}.json`, import.meta.url), "utf8"));
+const currency = { type: "Currency", family: "exchange" };
+const tablets = { type: "PrecursorTablets", family: "stash" };
+const charm = { type: "UniqueCharms", family: "stash" };
+const signal = () => new AbortController().signal;
+const available = (id) => [{ id, name: id }, { id: "Standard", name: "Standard" }];
+const status = (code, headers = {}) => new Response(null, { status: code, headers });
+
+test("every documented PoE2 source normalizes existing real response fixtures", async () => {
+  for (const source of marketSources) {
+    const raw = await fixture(source.type, false);
+    const overview = normalizeOverview(raw, source);
+    assert.equal(overview.lines.length, source.type === "UncutGems" ? 4 : raw.lines.length, source.type);
+    assert.equal(overview.primary, "divine");
+    assert.equal(overview.rates.divine, 1);
+    assert.ok(overview.rates.exalted > 1);
+    assert.ok(overview.lines.every((line) => line.price > 0 && line.activity >= 0));
+    assert.equal(new Set(overview.lines.map(({ item }) => item.key)).size, overview.lines.length);
+  }
+});
+
+test("live fragments, expedition roles, variants and Uncut scope map to distinct identities", async () => {
+  const fragmentRaw = await fixture("Fragments");
+  const expRaw = await fixture("Expedition");
+  const gemRaw = await fixture("UncutGems");
+  const gems = normalizeOverview(gemRaw, { type: "UncutGems", family: "exchange" });
+  const futureGems = normalizeOverview(gemRaw, { type: "FutureGems", family: "exchange" });
+  assert.deepEqual(futureGems.lines.map(({ item }) => item.sourceId),
+    gems.lines.map(({ item }) => item.sourceId));
+  assert.deepEqual(gems.lines.map(({ item }) => item.sourceId).sort(), [
+    "uncut-skill-gem-19", "uncut-skill-gem-20", "uncut-spirit-gem-19", "uncut-spirit-gem-20",
+  ]);
+  const fragment = normalizeOverview(fragmentRaw, { type: "Fragments", family: "exchange" });
+  const groups = new Map(fragment.lines.map(({ item }) => [item.sourceId, item.group]));
+  assert.equal(groups.get("ancient-crisis-fragment"), "boss_fragments");
+  assert.equal(groups.get("the-triskelion-reforged"), "boss_fragments");
+  assert.equal(groups.get("simulacrum-splinter"), null);
+  assert.equal(groups.get("azmeri-reliquary-key"), null);
+  const expedition = normalizeOverview(expRaw, { type: "Expedition", family: "exchange" });
+  const roles = new Map(expedition.lines.map(({ item }) => [item.sourceId, [item.group, item.mechanics]]));
+  assert.deepEqual(roles.get("blazing-flux"), ["crafting", ["expedition"]]);
+  assert.deepEqual(roles.get("olroths-saga"), ["boss_fragments", ["expedition", "bossing"]]);
+  assert.deepEqual(roles.get("expedition-logbook"), [null, ["expedition"]]);
+
+  const quotes = normalizeOverview(await fixture("Currency"), currency);
+  for (const { id } of coreCurrencies)
+    assert.equal(quotes.lines.find(({ item }) => item.sourceId === id).item.group, "core_currency");
+  assert.equal(publicationGroup("Currency", "alch"), "currency_movers");
+  assert.equal(publicationGroup("Currency", "cryptic-key"), null);
+  assert.equal(publicationGroup("Breach", "breachstone"), "boss_fragments");
+  assert.equal(publicationGroup("Breach", "breach-splinter"), null);
+  assert.equal(publicationGroup("Abyss", "gnawed-jawbone"), "crafting");
+  assert.equal(publicationGroup("Abyss", "kurgals-gaze"), null);
+  assert.equal(publicationGroup("Ritual", "an-audience-with-the-king"), "boss_fragments");
+  assert.equal(publicationGroup("Ritual", "head-of-the-king"), "boss_fragments");
+  assert.equal(publicationGroup("Ritual", "sacred-bloom"), null);
+  assert.equal(publicationGroup("Verisium", "adaptive-alloy"), "crafting");
+
+  const variants = normalizeOverview(await fixture("PrecursorTablets"), tablets);
+  assert.equal(variants.lines.length, 3);
+  assert.equal(new Set(variants.lines.map(({ item }) => item.name)).size, 1);
+  assert.deepEqual(variants.lines.map(({ item }) => item.variant).sort(), ["Magic", "Normal", "Rare"]);
+  assert.ok(variants.lines.every(({ item }) => item.group === null && item.iconUrl.startsWith("https://")));
+});
+
+test("optional amounts are independent, preserve legitimate zero activity and reject ambiguous identity", async () => {
+  const data = await fixture("Currency");
+  const alch = data.lines.find((line) => line.id === "alch");
+  const meta = data.items.find((item) => item.id === "alch");
+  const raw = { core: { primary: "exalted", rates: { divine: 0.0025, chaos: 0 } },
+    items: [{ ...meta, image: "//untrusted.example/gen/image/a" }],
+    lines: [{ id: alch.id, primaryValue: 0, volumePrimaryValue: 0 }] };
+  const normalized = normalizeOverview(raw, currency);
+  assert.deepEqual({ ...normalized.rates }, { exalted: 1, divine: 0.0025 });
+  assert.equal(normalized.lines[0].price, null);
+  assert.equal(normalized.lines[0].activity, 0);
+  assert.equal(normalized.lines[0].item.iconUrl, null);
+  raw.lines[0] = { ...raw.lines[0], primaryValue: 0.123456789, volumePrimaryValue: -3 };
+  assert.equal(normalizeOverview(raw, currency).lines[0].price, 0.123456789);
+  assert.equal(normalizeOverview(raw, currency).lines[0].activity, null);
+  assert.equal(normalizeOverview({ ...raw, core: {} }, currency).lines[0].price, null);
+  assert.throws(() => normalizeOverview({ ...raw, lines: [] }, currency), /lines/);
+  assert.throws(() => normalizeOverview({ ...raw, items: [] }, currency), /name/);
+  assert.throws(() => normalizeOverview({ ...raw, lines: [raw.lines[0], raw.lines[0]] }, currency), /Duplicate/);
+
+  const stash = await fixture("PrecursorTablets");
+  const [item] = stash.lines;
+  const stashRows = [
+    { ...item, listingCount: 1.2 },
+    { ...item, listingCount: 0, corrupted: !item.corrupted, primaryValue: undefined },
+  ];
+  const lines = normalizeOverview({ ...stash, lines: stashRows }, tablets).lines;
+  assert.equal(lines[0].activity, null);
+  assert.equal(lines[1].price, null);
+  assert.equal(lines[1].activity, 0);
+  assert.notEqual(lines[0].item.key, lines[1].item.key);
+  assert.throws(() => normalizeOverview({ ...stash, lines: [{ ...item, corrupted: undefined }] }, tablets), /identity/);
+  assert.throws(() => normalizeOverview({ ...stash, lines: [item, item] }, tablets), /Duplicate/);
+});
+
+test("discovery uses the first eligible trade entry and rejects ambiguous or malformed lists", async () => {
+  assert.deepEqual(validateLeagueList(await fixture("leagues")), { id: "Forbidden Rites", name: "Forbidden Rites" });
+  for (const input of [
+    null, [], { leagues: available("Candidate") },
+    [{ id: "Candidate" }], [{ id: "Candidate", name: "Candidate" }, null],
+    [{ id: "Candidate", name: "Candidate" }, { id: "candidate", name: "Other" }],
+    [{ id: "Candidate", name: "Candidate" }, { id: "Other", name: "candidate" }],
+    ...[" Standard ", "Standard", "Hardcore", "HC Candidate", "Candidate SSF", "Ruthless Test",
+      "Solo Self-Found Candidate", "Private League"].map(available),
+  ])
+    assert.throws(() => validateLeagueList(input));
+});
+
+test("M1 config keys league starts exactly and permits new categories in either supported family", () => {
+  const config = marketConfig({ market: {
+    league_start_by_id: { "Example Trade": "2026-10-25T01:30:00Z" },
+    additional_sources: { exchange: ["Future-Exchange"], stash: ["FutureStash"] },
+  } });
+  assert.equal(config.leagueStartById.get("Example Trade"), Date.UTC(2026, 9, 25, 1, 30));
+  assert.equal(config.leagueStartById.get("example trade"), undefined);
+  assert.deepEqual(config.sources.slice(-2), [
+    { type: "Future-Exchange", family: "exchange" }, { type: "FutureStash", family: "stash" },
+  ]);
+  for (const invalid of ["2026-02-30T12:00:00Z", "2026-11-24T07:00:00+02:00", "2026-11-24"])
+    assert.throws(() => marketConfig({ market: { league_start_by_id: { League: invalid } } }), /UTC/);
+  for (const invalid of ["../Currency", "currency", "leagues", "UniqueWeapons"])
+    assert.throws(() => marketConfig({ market: { additional_sources: { exchange: [invalid] } } }), /category/i);
+});
+
+async function isolated(t) {
+  const dir = await mkdtemp(join(tmpdir(), "reporter-market-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return join(dir, "market.sqlite");
+}
+
+test("restart, HTTP 304 and reordered 200s cannot create fresh independent observations", async (t) => {
+  const path = await isolated(t);
+  const data = await fixture("Currency");
+  const changed = structuredClone(data);
+  changed.lines.find(({ id }) => id === "chaos").primaryValue *= 1.5;
+  const reordered = { ...data, lines: [...data.lines].reverse() };
+  assert.equal(overviewFingerprint(normalizeOverview(data, currency)),
+    overviewFingerprint(normalizeOverview(reordered, currency)));
+
+  let now = Date.UTC(2026, 10, 30, 10, 0, 7);
+  const startHour = marketHour(now);
+  const clock = () => now;
+  let mode = "initial";
+  const calls = [];
+  const provider = new PoeNinja(async (rawUrl, options) => {
+    const url = new URL(rawUrl);
+    const requestHeaders = new Headers(options.headers);
+    assert.match(requestHeaders.get("user-agent"), /^PoE2EconomyReporter\//);
+    calls.push(url.href);
+    if (url.pathname.endsWith("/leagues")) {
+      if (mode === "initial") return Response.json(available("First Trade"), { headers: { etag: '"league"' } });
+      assert.equal(requestHeaders.get("if-none-match"), '"league"');
+      if (mode === "stale") return Response.json(available("Other Trade"), {
+        headers: { age: "7200", "cache-control": "public, max-age=1800" },
+      });
+      return status(304);
+    }
+    assert.equal(url.searchParams.get("league"), "First Trade");
+    assert.equal(url.searchParams.get("type"), "Currency");
+    switch (mode) {
+      case "initial":
+        return Response.json(data, { headers: { etag: '"first"', age: "68",
+          date: "Mon, 30 Nov 2026 10:00:04 GMT", "cache-control": "public, max-age=1800" } });
+      case "304":
+        assert.equal(requestHeaders.get("if-none-match"), '"first"');
+        return status(304);
+      case "reorder":
+        return Response.json(reordered, { headers: { etag: '"new"' } });
+      case "stale":
+        return Response.json(changed, { headers: { "cf-cache-status": "UPDATING" } });
+      default:
+        assert.equal(requestHeaders.get("if-none-match"), '"new"');
+        return Response.json(changed);
+    }
+  }, clock);
+
+  let store = new MarketStore(path);
+  const run = () => new MarketCollector(store, provider, new Map(), [currency], clock, () => {})
+    .collect(marketHour(now), signal());
+  await run();
+  const league = store.currentLeague();
+  const [first] = [...store.observationsAt(league, startHour)];
+  assert.equal(league.startAt, null);
+  assert.equal(first.fetchedAt, now);
+  assert.equal(first.sourceObservedAt, null);
+  assert.equal(first.cacheAgeSeconds, 68);
+  assert.equal(first.httpDate, Date.UTC(2026, 10, 30, 10, 0, 4));
+  assert.equal(first.activityKind, "turnover");
+  assert.equal(first.activityUnit, "divine");
+  const rates = store.coreRates(league, startHour);
+  assert.ok(rates.every(({ rate }) => rate > 0));
+  assert.equal(rates.find(({ id }) => id === "divine").rate, data.core.rates.exalted);
+  assert.equal(rates.find(({ id }) => id === "mirror").rate,
+    data.lines.find(({ id }) => id === "mirror").primaryValue);
+  assert.equal(store.sampleRates(league, first.sampleId).get("exalted"), data.core.rates.exalted);
+
+  store.close();
+  store = new MarketStore(path);
+  t.after(() => store.close());
+  await run();
+  assert.equal(calls.length, 2);
+
+  for (const next of ["304", "reorder", "stale", "changed"]) {
+    mode = next;
+    now += HOUR;
+    await run();
+    const health = store.sourceHealth("Currency", "exchange");
+    const n = [...store.observationsAt(league, marketHour(now))].length;
+    if (next === "changed") {
+      assert.equal(health.status, "changed");
+      assert.equal(n, data.lines.length);
+    } else {
+      assert.equal(health.status, next === "stale" ? "stale" : "unchanged");
+      assert.equal(health.lastChangedAt, first.fetchedAt);
+      assert.equal(n, 0);
+      assert.ok(store.coreRates(league, marketHour(now)).every(({ rate }) => rate === null));
+    }
+    assert.equal(store.currentLeague().id, "First Trade");
+  }
+  assert.deepEqual([...store.history(league, first.key)].map(({ hour }) => hour), [startHour, startHour + 4]);
+});
+
+test("partial failures preserve catalog, healthy new categories and expiry of retry-after", async (t) => {
+  const store = new MarketStore(await isolated(t));
+  t.after(() => store.close());
+  const config = marketConfig({ market: { additional_sources: { exchange: ["FutureTokens"], stash: ["FutureStash"] } } });
+  const selected = config.sources.filter(({ type }) => ["Currency", "FutureTokens", "FutureStash"].includes(type));
+  let now = Date.UTC(2026, 10, 30, 10);
+  let phase = 0;
+  let sleeps = 0;
+  const calls = [];
+  const money = await fixture("Currency");
+  const unique = await fixture("UniqueCharms");
+  const provider = new PoeNinja(async (rawUrl) => {
+    const url = new URL(rawUrl);
+    const type = url.searchParams.get("type");
+    calls.push(type);
+    if (!type) return phase === 0 ? Response.json(available("Known Trade")) : Response.json([]);
+    assert.equal(url.searchParams.get("league"), "Known Trade");
+    if (type === "Currency") {
+      if (phase === 0) return Response.json(money);
+      if (phase === 1) return status(429, { "retry-after": "7200" });
+      return status(503);
+    }
+    if (type === "FutureStash") {
+      assert.ok(url.pathname.includes("/stash/current/item/"));
+      return phase === 0 ? Response.json(unique) : Response.json({ core: {}, lines: [] });
+    }
+    assert.ok(url.pathname.includes("/exchange/current/"));
+    const fresh = structuredClone(money);
+    fresh.lines[0].primaryValue += phase + 1;
+    return Response.json(fresh);
+  }, () => now, async () => { sleeps++; });
+  const run = () => new MarketCollector(store, provider, config.leagueStartById, selected, () => now, () => {})
+    .collect(marketHour(now), signal());
+  await run();
+  const league = store.currentLeague();
+  const entries = store.catalog(league);
+  assert.equal(entries.find(({ source }) => source === "FutureTokens").group, null);
+  const custom = entries.find(({ source }) => source === "FutureStash");
+  const [observation] = [...store.history(league, custom.key)];
+  assert.equal(observation.activityKind, "listings");
+  assert.equal(observation.activityUnit, "count");
+  for (phase = 1; phase <= 3; phase++) {
+    calls.length = 0;
+    now += HOUR;
+    await run();
+    assert.equal(calls.filter((type) => type === "Currency").length, [1, 0, 2][phase - 1]);
+    assert.equal(store.currentLeague().id, "Known Trade");
+    assert.deepEqual(store.catalog(league), entries);
+    assert.equal(store.sourceHealth("FutureTokens", "exchange").status, "changed");
+    assert.equal(store.sourceHealth("FutureStash", "stash").status, "unavailable");
+    assert.equal(store.sourceHealth("leagues", "discovery").status, "unavailable");
+  }
+  assert.equal(sleeps, 1);
+});
+
+test("invalid first startup waits, verified rollover is transactional and rejects old generations", async (t) => {
+  const path = await isolated(t);
+  const store = new MarketStore(path);
+  t.after(() => store.close());
+  const data = await fixture("Currency");
+  const start = "2026-10-25T01:30:00Z";
+  const { leagueStartById } = marketConfig({ market: { league_start_by_id: { "New Trade": start } } });
+  let now = Date.UTC(2026, 10, 30, 9);
+  let discovery = available("Standard");
+  let discoveryStatus = 200;
+  let rowsAvailable = true;
+  let overviewCalls = 0;
+  const provider = new PoeNinja(async (rawUrl) => {
+    if (new URL(rawUrl).pathname.endsWith("/leagues"))
+      return Response.json(discovery, { status: discoveryStatus });
+    overviewCalls++;
+    return rowsAvailable ? Response.json(data) : status(404);
+  }, () => now);
+  const run = () => new MarketCollector(store, provider, leagueStartById, [currency], () => now, () => {})
+    .collect(marketHour(now), signal());
+  await run();
+  assert.equal(store.currentLeague(), null);
+  assert.equal(overviewCalls, 0);
+
+  now += HOUR;
+  discovery = available("First Trade");
+  await run();
+  const first = store.currentLeague();
+  const firstHour = marketHour(now);
+  const catalog = store.catalog(first);
+  assert.equal(first.startAt, null);
+  now += HOUR;
+  discovery = available("New Trade");
+  discoveryStatus = 206;
+  await run();
+  assert.equal(store.currentLeague().id, first.id);
+  assert.equal(store.sourceHealth("leagues", "discovery").error, "HTTP 206");
+  discoveryStatus = 200;
+  const write = new DatabaseSync(path);
+  try {
+    write.exec(`CREATE TRIGGER fail_rollover BEFORE DELETE ON catalog
+      BEGIN SELECT raise(ABORT, 'simulated database error'); END;`);
+    now += HOUR;
+    discovery = available("New Trade");
+    rowsAvailable = false;
+    await assert.rejects(() => run(), /simulated database error/);
+    assert.deepEqual(store.currentLeague(), first);
+    assert.equal([...store.observationsAt(first, firstHour)].length, catalog.length);
+    write.exec("DROP TRIGGER fail_rollover");
+  } finally {
+    write.close();
+  }
+  await run();
+  const next = store.currentLeague();
+  assert.equal(next.id, "New Trade");
+  assert.equal(next.startAt, Date.parse(start));
+  assert.deepEqual(store.catalog(next), []);
+  assert.equal(store.status().latestCurrencyHour, null);
+  assert.deepEqual([...store.history(first, catalog[0].key)], []);
+  assert.throws(() => store.recordOverview(first, store.sourceHealth("Currency", "exchange")), /changed while/);
+  assert.equal(store.sourceHealth("Currency", "exchange").lastSuccessAt, null);
+
+  now += HOUR;
+  discovery = available("First Trade");
+  rowsAvailable = true;
+  await run();
+  assert.notEqual(store.currentLeague().generation, first.generation);
+  assert.deepEqual([...store.history(first, catalog[0].key)], []);
+});
+
+test("source-defined same-name variants keep separate histories when a later overview omits one", async (t) => {
+  const store = new MarketStore(await isolated(t));
+  t.after(() => store.close());
+  const raw = await fixture("PrecursorTablets");
+  const variants = normalizeOverview(raw, tablets).lines;
+  let now = Date.UTC(2026, 10, 30, 13);
+  const firstHour = marketHour(now);
+  const provider = new PoeNinja(async (rawUrl) => {
+    if (new URL(rawUrl).pathname.endsWith("/leagues")) return Response.json(available("Trade League"));
+    if (marketHour(now) === firstHour) return Response.json(raw);
+    const lines = raw.lines.filter(({ variant }) => variant !== "Magic")
+      .map((line) => ({ ...line, primaryValue: line.primaryValue * 2 }));
+    return Response.json({ ...raw, lines });
+  }, () => now);
+  const collector = new MarketCollector(store, provider, new Map(), [tablets], () => now, () => {});
+  await collector.collect(firstHour, signal());
+  const league = store.currentLeague();
+  now += HOUR;
+  await collector.collect(firstHour + 1, signal());
+  assert.equal(store.catalog(league).length, variants.length);
+  for (const { item, price } of variants) {
+    const history = [...store.history(league, item.key)];
+    assert.deepEqual(history.map(({ price }) => price), item.variant === "Magic" ? [price] : [price, price * 2]);
+  }
+});
+
+test("native core rates use the same sample's quotes and leave missing inputs unavailable", async (t) => {
+  const store = new MarketStore(await isolated(t));
+  t.after(() => store.close());
+  const raw = await fixture("Currency");
+  raw.core.primary = "exalted";
+  raw.core.rates = { divine: 0.0025 };
+  raw.lines = raw.lines.filter(({ id }) => id !== "annul");
+  raw.lines.find(({ id }) => id === "divine").primaryValue = 400;
+  raw.lines.find(({ id }) => id === "mirror").primaryValue = 320_000;
+  const now = Date.UTC(2026, 10, 30, 13);
+  const provider = new PoeNinja(async (rawUrl) => new URL(rawUrl).pathname.endsWith("/leagues")
+    ? Response.json(available("Trade League")) : Response.json(raw), () => now);
+  const collector = new MarketCollector(store, provider, new Map(), [currency], () => now, () => {});
+  await collector.collect(marketHour(now), signal());
+  const league = store.currentLeague();
+  const quotes = new Map(store.coreRates(league, marketHour(now)).map(({ id, rate }) => [id, rate]));
+  assert.equal(quotes.size, 6);
+  assert.equal(quotes.get("divine"), 400);
+  assert.equal(quotes.get("mirror"), 800);
+  assert.equal(quotes.get("annul"), null);
+});
+
+test("shutdown cancels a pending request without recording false source health", async (t) => {
+  const store = new MarketStore(await isolated(t));
+  t.after(() => store.close());
+  const now = Date.UTC(2026, 10, 30, 13);
+  const controller = new AbortController();
+  let calls = 0;
+  const provider = new PoeNinja(async (rawUrl, { signal }) => {
+    calls++;
+    if (new URL(rawUrl).pathname.endsWith("/leagues")) return Response.json(available("Trade League"));
+    controller.abort();
+    signal.throwIfAborted();
+  }, () => now);
+  const collector = new MarketCollector(store, provider, new Map(), [currency, tablets], () => now, () => {});
+  await collector.collect(marketHour(now), controller.signal);
+  assert.equal(calls, 2);
+  assert.ok(store.currentLeague());
+  assert.equal(store.sourceHealth("Currency", "exchange"), null);
+  assert.equal(store.sourceHealth("PrecursorTablets", "stash"), null);
+});

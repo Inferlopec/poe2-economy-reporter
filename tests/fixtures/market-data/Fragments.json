@@ -1,0 +1,95 @@
+{
+  "core": {
+    "rates": {
+      "exalted": 402.3,
+      "chaos": 13.11
+    },
+    "primary": "divine",
+    "secondary": "chaos",
+    "items": [
+      {
+        "id": "divine",
+        "name": "Divine Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png",
+        "category": "Currency",
+        "detailsId": "divine-orb"
+      },
+      {
+        "id": "exalted",
+        "name": "Exalted Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png",
+        "category": "Currency",
+        "detailsId": "exalted-orb"
+      },
+      {
+        "id": "chaos",
+        "name": "Chaos Orb",
+        "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lSZXJvbGxSYXJlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/c0ca392a78/CurrencyRerollRare.png",
+        "category": "Currency",
+        "detailsId": "chaos-orb"
+      }
+    ]
+  },
+  "lines": [
+    {
+      "id": "azmeri-reliquary-key",
+      "primaryValue": 46,
+      "volumePrimaryValue": 7.67
+    },
+    {
+      "id": "ancient-crisis-fragment",
+      "primaryValue": 2.7,
+      "volumePrimaryValue": 270.8
+    },
+    {
+      "id": "the-triskelion-reforged",
+      "primaryValue": 1.86,
+      "volumePrimaryValue": 9.0
+    },
+    {
+      "id": "shattered-triskelion",
+      "primaryValue": 0.7209,
+      "volumePrimaryValue": 5.17
+    },
+    {
+      "id": "simulacrum-splinter",
+      "primaryValue": 0.01465,
+      "volumePrimaryValue": 7.17
+    }
+  ],
+  "items": [
+    {
+      "id": "azmeri-reliquary-key",
+      "name": "Azmeri Reliquary Key",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvTWFwcy9Ud2lsaWdodE9yZGVyUmVsaXF1YXJ5S2V5QXptZXJpIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/cf47ea370f/TwilightOrderReliquaryKeyAzmeri.png",
+      "category": "Fragments",
+      "detailsId": "azmeri-reliquary-key"
+    },
+    {
+      "id": "ancient-crisis-fragment",
+      "name": "Ancient Crisis Fragment",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvUXVlc3RJdGVtcy9QaW5uYWNsZUtleTEiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ef329c74d1/PinnacleKey1.png",
+      "category": "Fragments",
+      "detailsId": "ancient-crisis-fragment"
+    },
+    {
+      "id": "the-triskelion-reforged",
+      "name": "The Triskelion Reforged",
+      "category": "Fragments",
+      "detailsId": "the-triskelion-reforged"
+    },
+    {
+      "id": "shattered-triskelion",
+      "name": "Shattered Triskelion",
+      "category": "Fragments",
+      "detailsId": "shattered-triskelion"
+    },
+    {
+      "id": "simulacrum-splinter",
+      "name": "Simulacrum Splinter",
+      "image": "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvTWFwcy9EZWxpcml1bVNwbGludGVyIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/81906b3522/DeliriumSplinter.png",
+      "category": "Delirium",
+      "detailsId": "simulacrum-splinter"
+    }
+  ]
+}

@@ -19,8 +19,13 @@ export async function main(
     return;
   }
   const command = args[0] ?? "start";
+  if (command === "collect" || command === "market-status") {
+    const { marketCommand } = await import("./market-data/command.js");
+    await marketCommand(command, args.slice(1), output);
+    return;
+  }
   const usage =
-    "Usage: --version | start | check | preview [--demo [--all] [--case <id>]] | send-test [--demo [--case <id>]] | report-currency";
+    "Usage: --version | start | check | preview [--demo [--all] [--case <id>]] | send-test [--demo [--case <id>]] | report-currency | collect [--once] | market-status [--health]";
   if (
     !["start", "check", "preview", "send-test", "report-currency"].includes(
       command,

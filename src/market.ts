@@ -1,28 +1,9 @@
-import { craftingIds } from "./catalog.js";
+import { bossIds, craftingIds } from "./catalog.js";
 import { createHash } from "node:crypto";
 import type { Config } from "./config.js";
 import { HOUR, positive, record, stash } from "./model.js";
 import type { Group, History, Observation, SourceState } from "./model.js";
-export const bossIds: Record<string, string[]> = {
-  Fragments: [
-    "ancient-crisis-fragment",
-    "faded-crisis-fragment",
-    "weathered-crisis-fragment",
-    "cowardly-fate",
-    "deadly-fate",
-    "victorious-fate",
-    "simulacrum",
-    "kulemaks-invitation",
-    "breachlord-sac",
-    "call-of-the-shadows",
-    "ravens-reflection",
-    "origin-cradle",
-    "origin-spark",
-    "origin-core",
-  ],
-  Ritual: ["an-audience-with-the-king"],
-  Breach: ["breachstone"],
-};
+export { bossIds } from "./catalog.js";
 const mapping: Record<string, Group> = {
   Runes: "socketable",
   SoulCores: "socketable",

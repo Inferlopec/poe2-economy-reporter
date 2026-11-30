@@ -1,0 +1,8 @@
+market:
+  # Map an exact ID from poe.ninja league discovery to its verified UTC start.
+  # Use an ISO-8601 string of the form "YYYY-MM-DDTHH:MM:SSZ".
+  league_start_by_id: {}
+  # Optional public overview type values confirmed for a future league.
+  additional_sources:
+    exchange: []
+    stash: []

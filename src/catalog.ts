@@ -95,3 +95,24 @@ export const craftingIds: Record<string, readonly string[]> = {
     "potent-liquid-melancholy",
   ],
 };
+
+export const bossIds: Record<string, string[]> = {
+  Fragments: [
+    "ancient-crisis-fragment",
+    "faded-crisis-fragment",
+    "weathered-crisis-fragment",
+    "cowardly-fate",
+    "deadly-fate",
+    "victorious-fate",
+    "simulacrum",
+    "kulemaks-invitation",
+    "breachlord-sac",
+    "call-of-the-shadows",
+    "ravens-reflection",
+    "origin-cradle",
+    "origin-spark",
+    "origin-core",
+  ],
+  Ritual: ["an-audience-with-the-king"],
+  Breach: ["breachstone"],
+};

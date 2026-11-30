@@ -1,0 +1,48 @@
+{
+  "core": {
+    "rates": {
+      "exalted": 403.6,
+      "chaos": 13.12
+    },
+    "primary": "divine",
+    "secondary": "chaos"
+  },
+  "lines": [
+    {
+      "id": 735,
+      "itemId": "Abyss Tablet Abyss Tablet Rare",
+      "detailsId": "abyss-tablet-abyss-tablet-rare",
+      "name": "Abyss Tablet",
+      "variant": "Rare",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUHJlY3Vyc29yVGFibGV0cy9QcmVjdXJzb3JUYWJsZXRBYnlzcyIsInciOjEsImgiOjEsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/478e9f6ae2/PrecursorTabletAbyss.png",
+      "category": "Tablet",
+      "primaryValue": 0.8066,
+      "listingCount": 10000,
+      "corrupted": false
+    },
+    {
+      "id": 733,
+      "itemId": "Abyss Tablet Abyss Tablet Normal",
+      "detailsId": "abyss-tablet-abyss-tablet-normal",
+      "name": "Abyss Tablet",
+      "variant": "Normal",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUHJlY3Vyc29yVGFibGV0cy9QcmVjdXJzb3JUYWJsZXRBYnlzcyIsInciOjEsImgiOjEsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/478e9f6ae2/PrecursorTabletAbyss.png",
+      "category": "Tablet",
+      "primaryValue": 0.5365,
+      "listingCount": 1859,
+      "corrupted": false
+    },
+    {
+      "id": 734,
+      "itemId": "Abyss Tablet Abyss Tablet Magic",
+      "detailsId": "abyss-tablet-abyss-tablet-magic",
+      "name": "Abyss Tablet",
+      "variant": "Magic",
+      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUHJlY3Vyc29yVGFibGV0cy9QcmVjdXJzb3JUYWJsZXRBYnlzcyIsInciOjEsImgiOjEsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/478e9f6ae2/PrecursorTabletAbyss.png",
+      "category": "Tablet",
+      "primaryValue": 0.4625,
+      "listingCount": 5758,
+      "corrupted": false
+    }
+  ]
+}

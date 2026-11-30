@@ -1,0 +1,20 @@
+name: poe2-market-data
+services:
+  market:
+    build: .
+    command: ["collect"]
+    restart: unless-stopped
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - market-data:/app/data
+      # Optional: create config.market.yaml and uncomment the mount.
+      # - ./config.market.yaml:/app/config.market.yaml:ro
+    healthcheck:
+      test: ["CMD", "node", "dist/cli.js", "market-status", "--health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10s
+    stop_grace_period: 3m
+volumes:
+  market-data:

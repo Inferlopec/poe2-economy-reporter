@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add the M1 market-data collector with automatic trade league selection, hourly public poe.ninja collection, six core rates, and a dedicated SQLite database for the current league.
+- Add configuration for verified UTC league starts and future public category types, plus coverage and source diagnostics.
+
 ## 0.3.2
 
 - Restore automatic cleanup after Gryt disconnects or the bot SDK fails. The Reporter reconnects with its saved bot identity, bounds SDK waits and logs failures and recovery.

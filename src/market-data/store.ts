@@ -1,0 +1,352 @@
+import { DatabaseSync } from "node:sqlite";
+import type { StatementSync } from "node:sqlite";
+import { positive } from "../model.js";
+import type {
+  ActivityKind, CurrentLeague, League, MarketItem, MarketOverview, SourceHealth,
+} from "./model.js";
+import { coreCurrencies } from "./taxonomy.js";
+
+export const databaseName = "market.sqlite";
+const schemaVersion = 1;
+const schema = `
+  CREATE TABLE current_league (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    selectedAt INTEGER NOT NULL,
+    startAt INTEGER
+  ) STRICT;
+
+  CREATE TABLE polls (
+    endpoint TEXT NOT NULL,
+    family TEXT NOT NULL CHECK (family IN ('discovery', 'exchange', 'stash')),
+    hour INTEGER NOT NULL,
+    checkedAt INTEGER NOT NULL,
+    lastSuccessAt INTEGER,
+    lastChangedAt INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('changed', 'unchanged', 'stale', 'unavailable')),
+    fingerprint TEXT,
+    etag TEXT,
+    httpDate INTEGER,
+    cacheAgeSeconds INTEGER,
+    nextRequestAt INTEGER,
+    error TEXT,
+    PRIMARY KEY (endpoint, family, hour)
+  ) STRICT, WITHOUT ROWID;
+
+  CREATE TABLE catalog (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    source TEXT NOT NULL,
+    family TEXT NOT NULL CHECK (family IN ('exchange', 'stash')),
+    sourceId TEXT NOT NULL,
+    name TEXT NOT NULL,
+    variant TEXT,
+    corrupted INTEGER CHECK (corrupted IN (0, 1)),
+    category TEXT,
+    marketGroup TEXT,
+    mechanics TEXT NOT NULL CHECK (json_valid(mechanics) AND json_type(mechanics) = 'array'),
+    iconUrl TEXT,
+    detailsId TEXT
+  ) STRICT;
+
+  CREATE TABLE samples (
+    id INTEGER PRIMARY KEY,
+    endpoint TEXT NOT NULL,
+    family TEXT NOT NULL CHECK (family IN ('exchange', 'stash')),
+    hour INTEGER NOT NULL,
+    fetchedAt INTEGER NOT NULL,
+    httpDate INTEGER,
+    cacheAgeSeconds INTEGER,
+    etag TEXT,
+    fingerprint TEXT NOT NULL,
+    priceUnit TEXT,
+    UNIQUE (endpoint, family, hour)
+  ) STRICT;
+
+  CREATE INDEX samples_by_hour ON samples(hour, id);
+
+  CREATE TABLE sample_rates (
+    sampleId INTEGER NOT NULL REFERENCES samples(id),
+    quote TEXT NOT NULL,
+    unitsPerPrimary REAL NOT NULL CHECK (unitsPerPrimary > 0),
+    PRIMARY KEY (sampleId, quote)
+  ) STRICT, WITHOUT ROWID;
+
+  CREATE TABLE observations (
+    itemId INTEGER NOT NULL REFERENCES catalog(id),
+    hour INTEGER NOT NULL,
+    sampleId INTEGER NOT NULL REFERENCES samples(id),
+    price REAL CHECK (price > 0),
+    activity REAL CHECK (activity >= 0),
+    PRIMARY KEY (itemId, hour)
+  ) STRICT, WITHOUT ROWID;
+
+  CREATE INDEX observations_by_sample ON observations(sampleId);
+`;
+
+const currentGeneration = `EXISTS (SELECT 1 FROM current_league WHERE generation = ? AND id = ?)`;
+const observationFields = `
+  c.key, c.source, c.family, c.sourceId, o.hour, o.sampleId,
+  NULL AS sourceObservedAt, s.fetchedAt, s.httpDate, s.cacheAgeSeconds, s.etag,
+  s.fingerprint AS snapshotFingerprint,
+  o.price, s.priceUnit, o.activity,
+  CASE c.family WHEN 'stash' THEN 'listings' ELSE 'turnover' END AS activityKind,
+  CASE c.family WHEN 'stash' THEN 'count' ELSE s.priceUnit END AS activityUnit
+`;
+
+export interface StoredObservation {
+  key: string;
+  source: string;
+  family: MarketItem["family"];
+  sourceId: string;
+  hour: number;
+  sampleId: number;
+  sourceObservedAt: null;
+  fetchedAt: number;
+  httpDate: number | null;
+  cacheAgeSeconds: number | null;
+  etag: string | null;
+  snapshotFingerprint: string;
+  price: number | null;
+  priceUnit: string | null;
+  activity: number | null;
+  activityKind: ActivityKind;
+  activityUnit: string | null;
+}
+
+export class MarketStore {
+  private readonly db: DatabaseSync;
+  private readonly putPoll: StatementSync;
+  private readonly putItem: StatementSync;
+  private readonly putSample: StatementSync;
+  private readonly putRate: StatementSync;
+  private readonly putObservation: StatementSync;
+
+  constructor(path: string, readOnly = false) {
+    this.db = new DatabaseSync(path, { readOnly, timeout: 5000 });
+    try {
+      this.db.exec("PRAGMA foreign_keys = ON");
+      const version = () => this.db.prepare("PRAGMA user_version").get()?.user_version;
+      if (!readOnly && version() === 0) {
+        this.transaction(() => {
+          if (version() !== 0) return;
+          const tables = this.db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'`).get();
+          if (tables) throw Error("Unversioned database already contains tables");
+          this.db.exec(schema);
+          this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
+        });
+      }
+      if (version() !== schemaVersion) throw Error("Unsupported market database schema version");
+      if (!readOnly) {
+        this.db.exec(`PRAGMA journal_mode = WAL;
+          PRAGMA synchronous = FULL;
+          PRAGMA wal_autocheckpoint = 1000;
+          PRAGMA journal_size_limit = 8388608;`);
+      }
+      this.putPoll = this.db.prepare(`INSERT INTO polls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      this.putItem = this.db.prepare(`
+        INSERT INTO catalog (key, source, family, sourceId, name, variant, corrupted, category,
+          marketGroup, mechanics, iconUrl, detailsId)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET name = excluded.name, category = coalesce(excluded.category, catalog.category),
+          marketGroup = excluded.marketGroup, mechanics = excluded.mechanics, iconUrl = coalesce(excluded.iconUrl, catalog.iconUrl),
+          detailsId = coalesce(excluded.detailsId, catalog.detailsId)
+        RETURNING id
+      `);
+      this.putSample = this.db.prepare(`
+        INSERT INTO samples (endpoint, family, hour, fetchedAt, httpDate, cacheAgeSeconds, etag,
+          fingerprint, priceUnit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.putRate = this.db.prepare("INSERT INTO sample_rates VALUES (?, ?, ?)");
+      this.putObservation = this.db.prepare("INSERT INTO observations VALUES (?, ?, ?, ?, ?)");
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private transaction<T>(run: () => T, write = true): T {
+    this.db.exec(write ? "BEGIN IMMEDIATE" : "BEGIN");
+    try {
+      const result = run();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  currentLeague(): CurrentLeague | null {
+    return (this.db.prepare("SELECT id, name, generation, selectedAt, startAt FROM current_league")
+      .get() as unknown as CurrentLeague | undefined) ?? null;
+  }
+
+  sourceHealth(endpoint: string, family: SourceHealth["family"]): SourceHealth | null {
+    return (this.db.prepare("SELECT * FROM polls WHERE endpoint = ? AND family = ? ORDER BY hour DESC LIMIT 1")
+      .get(endpoint, family) as unknown as SourceHealth | undefined) ?? null;
+  }
+
+  private writePoll(health: SourceHealth): void {
+    this.putPoll.run(health.endpoint, health.family, health.hour, health.checkedAt,
+      health.lastSuccessAt, health.lastChangedAt, health.status, health.fingerprint, health.etag,
+      health.httpDate, health.cacheAgeSeconds, health.nextRequestAt, health.error);
+  }
+
+  private checkLeague(expected: CurrentLeague | null): CurrentLeague | null {
+    const league = this.currentLeague();
+    if (expected?.generation !== league?.generation || expected?.id !== league?.id)
+      throw Error("Market league changed while the provider request was in flight");
+    return league;
+  }
+
+  recordDiscovery(
+    expected: CurrentLeague | null, selected: League | null, startAt: number | null,
+    health: SourceHealth,
+  ): CurrentLeague | null {
+    return this.transaction(() => {
+      const current = this.checkLeague(expected);
+      const previous = this.sourceHealth("leagues", "discovery");
+      if (previous && previous.hour >= health.hour) return current;
+      if (selected && selected.id !== current?.id) {
+        // Future league-bound consumers must clear state and journal owned projections here.
+        this.db.exec(`
+          DELETE FROM observations;
+          DELETE FROM sample_rates;
+          DELETE FROM samples;
+          DELETE FROM catalog;
+          DELETE FROM polls;
+        `);
+        this.db.prepare(`INSERT OR REPLACE INTO current_league VALUES (1, ?, ?, ?, ?, ?)`)
+          .run(selected.id, selected.name, (current?.generation ?? 0) + 1, health.checkedAt, startAt);
+      } else if (selected) {
+        this.db.prepare("UPDATE current_league SET name = ?, startAt = ? WHERE singleton = 1")
+          .run(selected.name, startAt);
+      }
+      this.writePoll(health);
+      return this.currentLeague();
+    });
+  }
+
+  syncStart(league: CurrentLeague, startAt: number | null): void {
+    this.db.prepare(`UPDATE current_league SET startAt = ? WHERE id = ? AND generation = ?`)
+      .run(startAt, league.id, league.generation);
+  }
+
+  recordOverview(league: CurrentLeague, health: SourceHealth, overview?: MarketOverview): void {
+    if (health.status === "changed" && !overview)
+      throw Error("Missing market overview for a changed snapshot");
+    if (overview && (overview.source.type !== health.endpoint || overview.source.family !== health.family))
+      throw Error("Market overview does not match the checked source");
+    this.transaction(() => {
+      this.checkLeague(league);
+      const previous = this.sourceHealth(health.endpoint, health.family);
+      if (previous && previous.hour >= health.hour) return;
+      this.writePoll(health);
+      if (!overview) return;
+
+      let sampleId: number | bigint | null = null;
+      if (health.status === "changed") {
+        sampleId = this.putSample.run(health.endpoint, health.family, health.hour, health.checkedAt,
+          health.httpDate, health.cacheAgeSeconds, health.etag, health.fingerprint, overview.primary)
+          .lastInsertRowid;
+        for (const [quote, units] of Object.entries(overview.rates))
+          this.putRate.run(sampleId, quote, units);
+      }
+
+      for (const { item, price, activity } of overview.lines) {
+        const { id } = this.putItem.get(item.key, item.source, item.family, item.sourceId, item.name,
+          item.variant, item.corrupted === null ? null : Number(item.corrupted), item.category,
+          item.group, JSON.stringify(item.mechanics), item.iconUrl, item.detailsId)!;
+        if (sampleId !== null) {
+          if (typeof id !== "number") throw Error("Missing persisted market item ID");
+          this.putObservation.run(id, health.hour, sampleId, price, activity);
+        }
+      }
+    });
+  }
+
+  catalog(league: CurrentLeague): MarketItem[] {
+    const rows = this.db.prepare(`
+      SELECT key, source, family, sourceId, name, variant, corrupted, category, marketGroup AS "group",
+        mechanics, iconUrl, detailsId
+      FROM catalog WHERE ${currentGeneration} ORDER BY id
+    `).all(league.generation, league.id) as unknown as (Omit<MarketItem, "corrupted" | "mechanics"> & {
+      corrupted: 0 | 1 | null;
+      mechanics: string;
+    })[];
+    return rows.map((row) => ({ ...row,
+      corrupted: row.corrupted === null ? null : !!row.corrupted,
+      mechanics: JSON.parse(row.mechanics) as MarketItem["mechanics"],
+    }));
+  }
+
+  history(league: CurrentLeague, key: string, fromHour = 0, toHour = Number.MAX_SAFE_INTEGER) {
+    return this.db.prepare(`
+      SELECT ${observationFields}
+      FROM catalog c JOIN observations o ON o.itemId = c.id JOIN samples s ON s.id = o.sampleId
+      WHERE c.key = ? AND o.hour BETWEEN ? AND ? AND ${currentGeneration}
+      ORDER BY o.hour
+    `).iterate(key, fromHour, toHour, league.generation, league.id) as IterableIterator<StoredObservation>;
+  }
+
+  observationsAt(league: CurrentLeague, hour: number) {
+    return this.db.prepare(`
+      SELECT ${observationFields}
+      FROM samples s JOIN observations o ON o.sampleId = s.id JOIN catalog c ON c.id = o.itemId
+      WHERE s.hour = ? AND ${currentGeneration}
+    `).iterate(hour, league.generation, league.id) as IterableIterator<StoredObservation>;
+  }
+
+  sampleRates(league: CurrentLeague, sampleId: number): ReadonlyMap<string, number> {
+    const rows = this.db.prepare(`
+      SELECT quote, unitsPerPrimary FROM sample_rates WHERE sampleId = ? AND ${currentGeneration}
+    `).all(sampleId, league.generation, league.id) as { quote: string; unitsPerPrimary: number }[];
+    return new Map(rows.map(({ quote, unitsPerPrimary }) => [quote, unitsPerPrimary]));
+  }
+
+  coreRates(league: CurrentLeague, hour: number) {
+    const rows = this.db.prepare(`
+      SELECT c.sourceId, o.price * r.unitsPerPrimary AS rate
+      FROM samples s JOIN observations o ON o.sampleId = s.id JOIN catalog c ON c.id = o.itemId
+      JOIN sample_rates r ON r.sampleId = s.id
+      WHERE s.endpoint = 'Currency' AND s.family = 'exchange' AND s.hour = ?
+        AND (c.sourceId, r.quote) IN (${coreCurrencies.map(() => "(?, ?)").join(", ")})
+        AND ${currentGeneration}
+    `).all(hour, ...coreCurrencies.flatMap(({ id, quote }) => [id, quote]), league.generation,
+      league.id) as { sourceId: string; rate: number | null }[];
+    const rates = new Map(rows.map(({ sourceId, rate }) => [sourceId, rate]));
+    return coreCurrencies.map((currency) => {
+      const rate = rates.get(currency.id);
+      return { ...currency, rate: positive(rate) ? rate : null };
+    });
+  }
+
+  status() {
+    return this.transaction(() => ({
+      schemaVersion,
+      league: this.currentLeague(),
+      catalog: this.db.prepare(`
+        SELECT source, family, count(*) AS items FROM catalog GROUP BY source, family ORDER BY source
+      `).all(),
+      sources: this.db.prepare(`
+        SELECT endpoint, family, hour, checkedAt, lastSuccessAt, lastChangedAt, status, error, nextRequestAt
+        FROM polls p WHERE hour = (SELECT max(hour) FROM polls
+          WHERE endpoint = p.endpoint AND family = p.family) ORDER BY endpoint
+      `).all(),
+      latestCurrencyHour: this.db.prepare(`
+        SELECT max(hour) AS hour FROM samples WHERE endpoint = 'Currency' AND family = 'exchange'
+      `).get()?.hour ?? null,
+    }), false);
+  }
+
+  checkpoint() {
+    return this.db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
+  }
+}
