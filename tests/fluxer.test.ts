@@ -52,7 +52,7 @@ function sentWire(payload: Record<string, unknown>, id = remoteId, extra = {}) {
 
 test("configuration validates the public base, channel IDs and token without printing them", async () => {
   const env = {FLUXER_API_URL: api + "/", FLUXER_BOT_TOKEN: token,
-    FLUXER_GUILD_ID: guild, FLUXER_MARKET_CHANNEL_ID: channel};
+    FLUXER_GUILD_ID: guild, FLUXER_MARKET_CHANNEL_ID: channel, FLUXER_DAILY_CHANNEL_ID: "105"};
   assert.equal(fluxerConfig(env).apiURL, api);
   assert.equal(fluxerConfig(env).webURL, web);
   assert.throws(() => fluxerConfig({...env, FLUXER_API_URL: `https://user:${token}@fluxer.example/api`}),
@@ -348,7 +348,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
     let store = new MarketStore(path);
     store.close();
     const old = new DatabaseSync(path);
-    old.exec(`DROP TABLE fluxer_delivery; PRAGMA user_version = 1;
+    old.exec(`DROP TABLE daily_run; DROP TABLE fluxer_delivery; PRAGMA user_version = 1;
       INSERT INTO current_league (singleton, id, name, generation, selectedAt) VALUES (1, 'Old', 'Old', 1, ${now});`);
     old.close();
     store = new MarketStore(path, true);
@@ -361,7 +361,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
       assert.equal(store.delivery.get(api, bot, "missing"), null);
     } finally { store.close(); }
     const db = new DatabaseSync(path, {readOnly: true});
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 2);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 3);
     db.close();
   } finally {
     await rm(dir, {recursive: true, force: true});

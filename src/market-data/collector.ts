@@ -103,10 +103,13 @@ export class MarketCollector {
     this.log({ component: "market-data", league: league.id, hour, results });
   }
 
-  private reportIssue(health: SourceHealth, league: CurrentLeague | null): void {
+  private reportHealth(health: SourceHealth, previous: SourceHealth | null, league: CurrentLeague | null): void {
     if (health.error)
       this.log({ component: "market-data", league: league?.id ?? null, source: health.endpoint,
         family: health.family, hour: health.hour, status: health.status, error: health.error });
+    else if (previous?.status === "unavailable" || previous?.status === "stale")
+      this.log({ component: "market-data", league: league?.id ?? null, source: health.endpoint,
+        family: health.family, hour: health.hour, status: health.status, previousStatus: previous.status });
   }
 
   private async discover(known: CurrentLeague | null, hour: number, signal: AbortSignal) {
@@ -120,7 +123,7 @@ export class MarketCollector {
     const health = poll("leagues", "discovery", hour, this.clock(), previous, result.update);
     const startAt = selected ? this.starts.get(selected.id) ?? null : null;
     const league = this.store.recordDiscovery(known, selected, startAt, health);
-    this.reportIssue(health, league);
+    this.reportHealth(health, previous, league);
     if (league && league.generation !== known?.generation)
       this.log({ component: "market-data", league: league.id, generation: league.generation,
         previousLeague: known?.id ?? null, startAt: league.startAt });
@@ -138,7 +141,7 @@ export class MarketCollector {
 
     const health = poll(source.type, source.family, hour, this.clock(), previous, result.update);
     this.store.recordOverview(league, health, result.value ?? undefined);
-    this.reportIssue(health, league);
+    this.reportHealth(health, previous, league);
     return health.status;
   }
 }

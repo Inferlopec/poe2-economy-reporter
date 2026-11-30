@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { StatementSync } from "node:sqlite";
+import { dailySchema, DailyStore } from "../daily/store.js";
 import { deliverySchema, DeliveryJournal } from "../fluxer/journal.js";
 import { positive } from "../model.js";
 import type {
@@ -9,7 +10,7 @@ import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
-const schemaVersion = 2;
+const schemaVersion = 3;
 const schema = `
   CREATE TABLE current_league (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -141,6 +142,7 @@ export interface StoredObservation {
 export class MarketStore {
   private readonly db: DatabaseSync;
   readonly delivery: DeliveryJournal;
+  readonly daily: DailyStore;
   private readonly installedSchema: number;
   private readonly putPoll: StatementSync;
   private readonly putItem: StatementSync;
@@ -161,18 +163,20 @@ export class MarketStore {
             const tables = this.db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'`).get();
             if (tables) throw Error("Unversioned database already contains tables");
             this.db.exec(schema);
-          } else if (installed !== 1) {
+          } else if (installed !== 1 && installed !== 2) {
             throw Error("Unsupported market database schema version");
           }
-          this.db.exec(deliverySchema);
+          if (installed !== 2) this.db.exec(deliverySchema);
+          this.db.exec(dailySchema);
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
       }
       const installed = version();
-      if (installed !== schemaVersion && !(readOnly && installed === 1))
+      if (installed !== schemaVersion && !(readOnly && (installed === 1 || installed === 2)))
         throw Error("Unsupported market database schema version");
       this.installedSchema = installed;
       this.delivery = new DeliveryJournal(this.db);
+      this.daily = new DailyStore(this.db);
       if (!readOnly) {
         this.db.exec(`PRAGMA journal_mode = WAL;
           PRAGMA synchronous = FULL;
@@ -261,7 +265,8 @@ export class MarketStore {
       const previous = this.sourceHealth("leagues", "discovery");
       if (previous && previous.hour >= health.hour) return current;
       if (selected && selected.id !== current?.id) {
-        // Future league-bound consumers must clear state and journal owned projections here.
+        // Keep ownership and the scheduled day, but never send a pending old-league report after rollover.
+        if (current) this.daily.clearPayload();
         this.db.exec(`
           DELETE FROM observations;
           DELETE FROM sample_rates;
@@ -416,6 +421,7 @@ export class MarketStore {
       latestCurrencyHour: this.db.prepare(`
         SELECT max(hour) AS hour FROM samples WHERE endpoint = 'Currency' AND family = 'exchange'
       `).get()?.hour ?? null,
+      daily: this.installedSchema >= 3 ? this.daily.status() : null,
     }), false);
   }
 

@@ -34,6 +34,22 @@ const abyssalBones = new Set([
 const isStash = (source: Source): boolean =>
   stash.some((category) => category === source);
 
+const dailyGroups = new Map<Source, readonly MarketGroup[]>([
+  ["Currency", ["core_currency", "currency_movers"]],
+  ["Runes", ["socketables"]], ["SoulCores", ["socketables"]], ["Idols", ["socketables"]],
+  ["LineageSupportGems", ["lineage_supports"]],
+  ...["Essences", "Ritual", "Breach", "Delirium", "Abyss", "Verisium", "Expedition"]
+    .map((source): [Source, readonly MarketGroup[]] => [source, ["crafting"]]),
+]);
+
+// Expose source coverage even when an outage has prevented catalog discovery.
+export function dailyGroupsForSource(source: Source): readonly MarketGroup[] {
+  const groups = dailyGroups.get(source) ??
+    (isStash(source) && source !== "PrecursorTablets" ? ["popular_uniques"] : []);
+  return Object.hasOwn(bossIds, source) || Object.hasOwn(additionalBossIds, source)
+    ? [...groups, "boss_fragments"] : groups;
+}
+
 export function includeItem(source: Source, id: string): boolean {
   const isUncut = source === "UncutGems" || /^uncut-(skill|spirit|support)-gem(?:-|$)/.test(id);
   return !isUncut || /^uncut-(skill|spirit)-gem-(19|20)$/.test(id);

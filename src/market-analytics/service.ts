@@ -1,10 +1,10 @@
 import { HOUR, positive } from "../model.js";
 import { marketHour } from "../market-data/model.js";
 import type { MarketConfig } from "../market-data/config.js";
-import type { CurrentLeague, MarketItem, MarketSource, SourceHealth } from "../market-data/model.js";
+import type { CurrentLeague, MarketGroup, MarketItem, MarketSource, SourceHealth } from "../market-data/model.js";
 import type { PriceQuote } from "../market-data/quotes.js";
 import type { MarketStore, StoredObservation } from "../market-data/store.js";
-import { coreCurrencies } from "../market-data/taxonomy.js";
+import { coreCurrencies, dailyGroupsForSource } from "../market-data/taxonomy.js";
 import { movementGroups } from "./config.js";
 import type { AnalyticsConfig, MovementGroup } from "./config.js";
 import { point, referenceChange, referenceToleranceMs, summarizeHistory, valueObservation } from "./prices.js";
@@ -53,7 +53,30 @@ export interface DailyAnalysis {
   movers: Record<MovementGroup, MovementRanking>;
   bossFragments: BossFragment[];
   sources: (MarketSource & { health: SourceHealth | null })[];
+  /** Coverage metadata for presentation; rankings and existing consumers are unchanged. */
+  sourceFreshness: DailySourceFreshness[];
+  groupStatus: Record<MarketGroup, DailyGroupStatus>;
 }
+
+export interface DailySourceFreshness {
+  source: MarketSource;
+  health: SourceHealth | null;
+  latestObservationAt: number | null;
+  ageMs: number | null;
+  status: "fresh" | "stale" | "unavailable" | "no_observation";
+}
+
+export interface DailyGroupStatus {
+  sources: string[];
+  unavailableSources: string[];
+  staleSources: string[];
+  missingHistory: number;
+  missingRates: number;
+  latestObservationAt: number | null;
+}
+
+const emptyGroupStatus = (): DailyGroupStatus => ({ sources: [], unavailableSources: [], staleSources: [],
+  missingHistory: 0, missingRates: 0, latestObservationAt: null });
 
 const currency: MarketSource = { type: "Currency", family: "exchange" };
 const requiredQuote = (item: MarketItem): PriceQuote =>
@@ -203,6 +226,32 @@ export class MarketAnalytics {
     return this.read(now, (read) => {
       const catalog = new Map(this.store.catalog(read.league).map((item) => [item.key, item]));
       const sources = this.config.sources.map((source) => ({ ...source, health: read.health(source) }));
+      const sourceFreshness: DailySourceFreshness[] = sources.map((source) => {
+        const [raw] = read.latest(source);
+        const cacheAge = typeof raw?.cacheAgeSeconds === "number" && raw.cacheAgeSeconds >= 0
+          ? raw.cacheAgeSeconds * 1000 : 0;
+        const latestObservationAt = raw
+          ? raw.sourceObservedAt ?? Math.max(0, raw.fetchedAt - cacheAge) : null;
+        const ageMs = latestObservationAt === null ? null : Math.max(0, now - latestObservationAt);
+        const invalidTime = raw !== undefined && (raw.fetchedAt > now || latestObservationAt! > raw.fetchedAt);
+        const status = source.health?.status === "unavailable" ? "unavailable"
+          : source.health?.status === "stale" ? "stale"
+          : latestObservationAt === null ? "no_observation"
+            : invalidTime || ageMs! > config.maxAgeMs ? "stale" : "fresh";
+        return { source: { type: source.type, family: source.family }, health: source.health,
+          latestObservationAt, ageMs, status };
+      });
+      const groupStatus = Object.fromEntries(([
+        "core_currency", "currency_movers", "socketables", "crafting", "lineage_supports", "popular_uniques", "boss_fragments",
+      ] as MarketGroup[]).map((group) => [group, emptyGroupStatus()])) as Record<MarketGroup, DailyGroupStatus>;
+      for (const source of sourceFreshness) for (const group of dailyGroupsForSource(source.source.type)) {
+        const status = groupStatus[group]!;
+        status.sources.push(source.source.type);
+        if (source.status === "unavailable" || source.status === "no_observation") status.unavailableSources.push(source.source.type);
+        if (source.status === "stale") status.staleSources.push(source.source.type);
+        if (source.latestObservationAt !== null)
+          status.latestObservationAt = Math.max(status.latestObservationAt ?? 0, source.latestObservationAt);
+      }
       const candidates = new Map<MovementGroup, Movement[]>(movementGroups.map((g) => [g, []]));
       const fragments: BossFragment[] = [];
       for (const source of sources) {
@@ -210,27 +259,38 @@ export class MarketAnalytics {
         for (const raw of read.latest(source)) {
           const item = catalog.get(raw.key);
           if (!item?.group || item.group === "core_currency") continue;
-          const { current } = read.current(raw, source.health, "divine");
+          const priced = read.current(raw, source.health, "divine");
+          const { current } = priced;
+          const groupStatusValue = groupStatus[item.group]!;
+          if (priced.status === "missing_rate") groupStatusValue.missingRates++;
           if (!current || !point(current, "divine") || !current.activity) continue;
           const activity = current.activity;
           if (item.group === "boss_fragments") {
-            if (activity.kind === "turnover")
-              fragments.push({ item, current, turnoverDivine: activity.value,
-                change24h: read.comparison(current, "divine", 24) });
+            if (activity.kind !== "turnover") continue;
+            const change24h = read.comparison(current, "divine", 24);
+            if (!change24h) groupStatusValue.missingHistory++;
+            fragments.push({ item, current, turnoverDivine: activity.value, change24h });
           } else {
             const minimum = eligibility(item, config);
             if (!minimum || !eligibleActivity(item.group, activity, minimum.minActivity)) continue;
-            const change = read.comparison(current, "divine", 24);
-            if (change) candidates.get(item.group)!.push({ item, change, activity });
+            const change24h = read.comparison(current, "divine", 24);
+            if (change24h) candidates.get(item.group)!.push({ item, change: change24h, activity });
+            else groupStatusValue.missingHistory++;
           }
         }
       }
       const movers = Object.fromEntries(movementGroups.map((group) =>
         [group, rankDailyMovers(group, candidates.get(group)!, config)],
       )) as DailyAnalysis["movers"];
+      const coreStatus = groupStatus.core_currency!;
+      const coreRates = read.coreRates();
+      for (const rate of coreRates) {
+        if (rate.status === "missing_rate") coreStatus.missingRates++;
+        if (rate.status === "fresh" && !rate.change24h) coreStatus.missingHistory++;
+      }
       return { league: read.league, warmup: currentLeagueWarmup(read.league, now, config),
-        coreRates: read.coreRates(), movers, bossFragments: rankBossFragments(fragments, config.bossFragmentsLimit),
-        sources };
+        coreRates, movers, bossFragments: rankBossFragments(fragments, config.bossFragmentsLimit),
+        sources, sourceFreshness, groupStatus };
     });
   }
 }

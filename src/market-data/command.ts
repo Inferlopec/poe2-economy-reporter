@@ -3,8 +3,12 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { HOUR } from "../model.js";
 import { runFluxer } from "../fluxer/bot.js";
-import { fluxerConfig } from "../fluxer/config.js";
-import { currentLeagueWarmup } from "../market-analytics/service.js";
+import { dailyChannel, fluxerConfig } from "../fluxer/config.js";
+import { OwnedMessages } from "../fluxer/delivery.js";
+import { FluxerRest } from "../fluxer/rest.js";
+import { DailyRunner } from "../daily/runner.js";
+import { buildDailyReport } from "../daily/report.js";
+import { currentLeagueWarmup, MarketAnalytics } from "../market-analytics/service.js";
 import { lock } from "../storage.js";
 import { VERSION } from "../version.js";
 import { MarketCollector, marketHour } from "./collector.js";
@@ -50,6 +54,7 @@ export async function marketCommand(
 
   const fluxer = command === "start" ? fluxerConfig() : null;
   const config = await loadMarketConfig();
+  const channel = fluxer && config.daily.enabled ? dailyChannel() : null;
   // A full-league synchronous reset can block the writer's lock heartbeat.
   const release = await lock(dir, 5 * 60_000);
   const controller = new AbortController();
@@ -62,8 +67,17 @@ export async function marketCommand(
       const collector = new MarketCollector(store, new PoeNinja(), config.leagueStartById,
         config.sources, Date.now, (entry) => output(JSON.stringify(entry)));
       const log = (entry: Record<string, unknown>) => output(JSON.stringify(entry));
+      const rest = fluxer ? new FluxerRest(fluxer.apiURL, fluxer.token) : undefined;
+      const analytics = new MarketAnalytics(store, config);
+      const daily = fluxer && rest && channel
+        ? new DailyRunner(store.daily, config.daily, {instance: fluxer.apiURL, guild: fluxer.guild, channel},
+          now => buildDailyReport(analytics.daily(now), now, config.daily),
+          async signal => new OwnedMessages(store.delivery, rest, await rest.botId(signal), fluxer.guild, channel,
+            fluxer.nonceVersion ?? null), log)
+        : null;
       await runServices(controller, () => collectHours(collector, args[0] === "--once", controller.signal),
-        fluxer ? () => runFluxer(fluxer, store.delivery, log, controller.signal) : undefined);
+        fluxer && rest ? () => runFluxer(fluxer, store.delivery, log, controller.signal, rest) : undefined,
+        daily ? () => daily.run(controller.signal) : undefined);
     } finally {
       store.close();
     }
@@ -86,11 +100,10 @@ async function collectHours(collector: MarketCollector, once: boolean, signal: A
 }
 
 export async function runServices(
-  controller: AbortController, collect: () => Promise<void>, fluxer?: () => Promise<void>,
+  controller: AbortController, ...jobs: ((() => Promise<void>) | undefined)[]
 ): Promise<void> {
-  const jobs = fluxer ? [collect, fluxer] : [collect];
   const outcomes = await Promise.allSettled(jobs.map(async job => {
-    try { await job(); }
+    try { await job?.(); }
     catch (error) {
       controller.abort();
       throw error;

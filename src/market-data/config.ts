@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { parseDocument } from "yaml";
+import { dailyConfig } from "../daily/config.js";
+import type { DailyConfig } from "../daily/config.js";
 import { analyticsConfig, settings } from "../market-analytics/config.js";
 import type { AnalyticsConfig } from "../market-analytics/config.js";
 import { record } from "../model.js";
@@ -8,13 +10,14 @@ import type { MarketFamily, MarketSource } from "./model.js";
 
 export interface MarketConfig {
   analytics: AnalyticsConfig;
+  daily: DailyConfig;
   leagueStartById: ReadonlyMap<string, number>;
   sources: readonly MarketSource[];
 }
 
 export function marketConfig(input: unknown = {}): MarketConfig {
   const root = settings(input, "", ["market", "daily", "ranking", "league_warmup"]);
-  const market = settings(root.market, "market", ["league_start_by_id", "additional_sources", "max_age_hours"]);
+  const market = settings(root.market, "market", ["league_start_by_id", "additional_sources", "max_age_hours", "timezone"]);
   const leagueStartById = new Map<string, number>();
   for (const [id, value] of Object.entries(record(market.league_start_by_id === undefined ? {} : market.league_start_by_id))) {
     if (!id || id !== id.trim()) throw Error("League starts must use exact, nonempty league IDs");
@@ -45,7 +48,8 @@ export function marketConfig(input: unknown = {}): MarketConfig {
       sources.push({ type, family });
     }
   }
-  return { leagueStartById, sources, analytics: analyticsConfig(root, market) };
+  const analytics = analyticsConfig(root, market);
+  return { leagueStartById, sources, analytics, daily: dailyConfig(record(root.daily ?? {}), market) };
 }
 
 export async function loadMarketConfig(explicitPath = process.env.MARKET_CONFIG_PATH) {

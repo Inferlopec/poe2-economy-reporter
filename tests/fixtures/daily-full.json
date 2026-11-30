@@ -1,0 +1,83 @@
+[
+  {
+    "content": "**Currency Overview**\nSynthetic Test League · poe.ninja · all sources fresh · Warmup · early · league day 3\nobserved 30 Nov 2026, 08:59 EET · updated 30 Nov 2026, 09:00 EET",
+    "embeds": [
+      {
+        "title": "Currency Exchange",
+        "color": 13938487,
+        "fields": [
+          {
+            "name": "Divine Orb",
+            "value": "**12 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
+            "inline": true
+          },
+          {
+            "name": "Chaos Orb",
+            "value": "**13 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
+            "inline": true
+          },
+          {
+            "name": "Perfect Chaos Orb",
+            "value": "**14 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
+            "inline": true
+          },
+          {
+            "name": "Perfect Exalted Orb",
+            "value": "**15 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
+            "inline": true
+          },
+          {
+            "name": "Orb of Annulment",
+            "value": "**16 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
+            "inline": true
+          },
+          {
+            "name": "Mirror of Kalandra",
+            "value": "**17 Div**\n24h 🟢 +2 Div\n7d 🟢 +1 Div",
+            "inline": true
+          }
+        ]
+      },
+      {
+        "color": 6583435,
+        "title": "Currency Movers",
+        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Fracturing Orb\n+28.7% |  1.8 Div | Perfect Jeweller's Orb — Variant II\n+24.1% | 12.75 Div | Greater Chaos Orb\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Vaal Orb — Variant II\n-28.7% |  1.8 Div | Perfect Regal Orb\n-24.1% | 12.75 Div | Greater Exalted Orb — Variant II\n```"
+      }
+    ]
+  },
+  {
+    "content": "**Crafting & Upgrades**\nSynthetic Test League · poe.ninja · all sources fresh · Warmup · early · league day 3\nobserved 30 Nov 2026, 08:59 EET · updated 30 Nov 2026, 09:00 EET",
+    "embeds": [
+      {
+        "color": 9133302,
+        "title": "Socketables",
+        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Aldur's Legacy\n+28.7% |  1.8 Div | Ancient Rune of Detonation — Variant II\n+24.1% | 12.75 Div | Ancient Rune of Retaliation\n+19.5% |  4.1 Div | Ancient Rune of Splinters — Variant II\n+14.9% | 0.87 Div | Ancient Rune of the Titan\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Astrid's Creativity — Variant II\n-28.7% |  1.8 Div | Betrayal of Aldur\n-24.1% | 12.75 Div | Body Rune — Variant II\n-19.5% |  4.1 Div | Breath of Aldur\n-14.9% | 0.87 Div | Cadigan's Epiphany — Variant II\n```"
+      },
+      {
+        "color": 3900150,
+        "title": "Crafting Currency",
+        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Essence of Delirium\n+28.7% |  1.8 Div | Essence of Electricity — Variant II\n+24.1% | 12.75 Div | Essence of the Breach\n+19.5% |  4.1 Div | Greater Essence of Alacrity — Variant II\n+14.9% | 0.87 Div | Greater Essence of Command\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Greater Essence of Enhancement — Variant II\n-28.7% |  1.8 Div | Greater Essence of Grounding\n-24.1% | 12.75 Div | Greater Essence of Insulation — Variant II\n-19.5% |  4.1 Div | Greater Essence of Opulence\n-14.9% | 0.87 Div | Greater Essence of Ruin — Variant II\n```"
+      },
+      {
+        "color": 1357990,
+        "title": "Lineage Supports",
+        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Ahn's Citadel\n+28.7% |  1.8 Div | Ailith's Chimes — Variant II\n+24.1% | 12.75 Div | Amanamu's Tithe\n+19.5% |  4.1 Div | Arbiter's Reach — Variant II\n+14.9% | 0.87 Div | Arjun's Medal\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Atalui's Bloodletting — Variant II\n-28.7% |  1.8 Div | Atziri's Allure\n-24.1% | 12.75 Div | Atziri's Impatience — Variant II\n-19.5% |  4.1 Div | Breachlord's Amalgam\n-14.9% | 0.87 Div | Breachlord's Rift — Variant II\n```"
+      }
+    ]
+  },
+  {
+    "content": "**Equipment & Bossing**\nSynthetic Test League · poe.ninja · all sources fresh · Warmup · early · league day 3\nobserved 30 Nov 2026, 08:59 EET · updated 30 Nov 2026, 09:00 EET",
+    "embeds": [
+      {
+        "color": 15370805,
+        "title": "Popular Uniques",
+        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Temporalis\n+28.7% |  1.8 Div | Morior Invictus — Variant II\n+24.1% | 12.75 Div | Skin of the Loyal\n+19.5% |  4.1 Div | Death Articulated — Variant II\n+14.9% | 0.87 Div | Pragmatism\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Silks of Veneration — Variant II\n-28.7% |  1.8 Div | Solus Ipse\n-24.1% | 12.75 Div | Rathpith Globe — Variant II\n-19.5% |  4.1 Div | Tabula Rasa\n-14.9% | 0.87 Div | Sine Aequo — Variant II\n```"
+      },
+      {
+        "title": "Boss Fragments",
+        "description": "**1 · Ancient Crisis Fragment** · 5 Div · 24h 🟢 +33.3%\nTurnover 1000 Div\n\n**2 · Faded Crisis Fragment** · 4 Div · 24h 🟢 +28.7%\nTurnover 990 Div\n\n**3 · Weathered Crisis Fragment** · 3 Div · 24h 🟢 +24.1%\nTurnover 980 Div\n\n**4 · An Audience with the King** · 2 Div · 24h 🟢 +19.5%\nTurnover 970 Div\n\n**5 · Kulemak's Invitation** · 1 Div · 24h 🟢 +14.9%\nTurnover 960 Div",
+        "color": 12458077
+      }
+    ]
+  }
+]

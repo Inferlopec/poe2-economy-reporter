@@ -11,12 +11,12 @@ PoE2 Economy Reporter 0.4.0 is planned as a self-hosted TypeScript service for t
 
 See the [specification](SPECIFICATION.md) for product behavior and the [roadmap](ROADMAP.md) for implementation milestones and verification gates. Repository development instructions are in [AGENTS.md](AGENTS.md).
 
-## M3 Fluxer bot
+## Fluxer bot and Daily reports
 
-M3 combines the price collector and a Fluxer bot in one process and one SQLite volume. The bot answers `!poe help` in the configured command channel. Daily publication, item queries, alerts and automatic message cleanup are later milestones.
+The price collector and Fluxer bot share one process and one SQLite volume. The bot answers `!poe help` in the command channel and publishes the Daily report to the configured Daily channel. Item queries, alerts and automatic message cleanup are later milestones.
 
-1. Add a bot to your community. In the command channel, allow `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, `ATTACH_FILES` and `READ_MESSAGE_HISTORY`. Add `PIN_MESSAGES` in the channel used to test pins. See the [Fluxer permission reference](https://docs.fluxer.com/http-api/permissions/).
-2. Copy [.env.example](.env.example) to `.env`. Set `FLUXER_API_URL` to `endpoints.api_public` from your instance's `/.well-known/fluxer` JSON. Set the bot token, community ID and command channel ID. Set `FLUXER_WEB_URL` if the web client uses a separate origin. Leave `FLUXER_NONCE_VERIFIED_VERSION` unset while deduplication is being verified.
+1. Add a bot to your community. In both channels, allow `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS` and `READ_MESSAGE_HISTORY`. Attachment and pin probes also need `ATTACH_FILES` and `PIN_MESSAGES` in their test channel. See the [Fluxer permission reference](https://docs.fluxer.com/http-api/permissions/).
+2. Copy [.env.example](.env.example) to `.env`. Set `FLUXER_API_URL` to `endpoints.api_public` from your instance's `/.well-known/fluxer` JSON. Set the bot token, community ID, command channel ID and `FLUXER_DAILY_CHANNEL_ID`. Set `FLUXER_WEB_URL` if the web client uses a separate origin. Leave `FLUXER_NONCE_VERIFIED_VERSION` unset while deduplication is being verified.
 3. Run the checkout with the dedicated Fluxer Compose project and volume.
 
    ```sh
@@ -29,6 +29,11 @@ For a local Node 24 run, use `npm ci` and `npm run build`. Run `node --env-file=
 
 [FLUXER_INTEGRATION.md](FLUXER_INTEGRATION.md) records the tested contract, delivery behavior and the disposable-channel test procedure.
 
+Daily runs at 09:00 Europe/Riga by default. It publishes Currency Overview, Crafting & Upgrades, and Equipment & Bossing with up to 57 rows. The report identifies stale or unavailable data and sends a single failure notice when no source can provide fresh data. The scheduler captures the available data at the first eligible tick and stores the report before contacting Fluxer. Source recovery never triggers a new report for that day.
+
+Copy [config.market.example.yaml](config.market.example.yaml) and enable the read-only mount in [compose.yaml](compose.yaml) to set `market.timezone`, `daily.time`, `daily.catch_up_minutes` or `daily.colors`. Set `daily.enabled: false` for collection and commands without Daily, in which case the Daily channel setting is optional. For an existing installation, the writer upgrades SQLite automatically. Use `market-status` for the latest run, delivery deadline, expected part count and journaled delivery states. A part without a journal entry has not been attempted.
+
+By default the worker checks every 30 seconds. A late start can capture the current day's report for three elapsed hours after the scheduled time, ending by local midnight. Delivery resumes within the same window and reuses the saved report. With a custom time in a DST gap the scheduler uses the first valid minute. During a repeated hour it uses the first occurrence. See [Daily delivery and rendering checks](FLUXER_INTEGRATION.md#m4-daily-delivery-and-rendering) for recovery details and sample reports.
 
 ## M1 standalone market-data collector
 

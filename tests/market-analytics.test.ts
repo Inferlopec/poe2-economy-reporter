@@ -287,6 +287,10 @@ test("unchanged polls cannot refresh stale data, and outages preserve per-item l
   assert.equal(stale.change24h, null);
   assert.equal(stale.lastKnown.divine, 0.8);
   assert.deepEqual(stale.range7d.points.map(({ price }) => price), [0.5, 0.8]);
+  assert.equal(market.daily(edge + 1).sourceFreshness.find(({ source }) => source.type === "Runes").status, "stale",
+    "an unchanged poll must not make its old observation fresh again");
+  assert.equal(market.daily(edge + 1).sourceFreshness.find(({ source }) => source.type === "Runes").ageMs,
+    2 * HOUR + 1);
 
   store.recordOverview(league, health("Runes", "exchange", at(1), { status: "unavailable" }));
   assert.equal(market.item(key, at(1)).status, "source_unavailable");
@@ -303,7 +307,8 @@ test("unchanged polls cannot refresh stale data, and outages preserve per-item l
 });
 
 test("Daily ranks boss fragments by current Div turnover, keeps fixed core rows and healthy partial rankings", async (t) => {
-  const config = marketConfig({ daily: { boss_fragments_limit: 2 } });
+  const config = marketConfig({ market: { additional_sources: { exchange: ["constructor"] } },
+    daily: { boss_fragments_limit: 2 } });
   const { store, league, market } = await storeFor(t, config);
   save(store, league, fragments, at(-24), [["ancient-crisis-fragment", 1, 10]]);
   save(store, league, fragments, now, [
@@ -313,6 +318,7 @@ test("Daily ranks boss fragments by current Div turnover, keeps fixed core rows 
   save(store, league, uniques, at(-24), [["weapon", 1, 20]]);
   save(store, league, uniques, now, [["weapon", 1.5, 50]]);
   store.recordOverview(league, health("Runes", "exchange", now, { status: "unavailable" }));
+  store.recordOverview(league, health("Delirium", "exchange", now, { status: "stale" }));
 
   const data = JSON.parse(await readFile(new URL("./fixtures/market-data/Currency.json", import.meta.url), "utf8"));
   const initial = normalizeOverview(data, currency);
@@ -335,6 +341,12 @@ test("Daily ranks boss fragments by current Div turnover, keeps fixed core rows 
   assert.equal(daily.bossFragments[1].change24h.percent, 100);
   assert.equal(daily.movers.popular_uniques.gainers[0].item.sourceId, "weapon");
   assert.equal(daily.sources.find(({ type }) => type === "Runes").health.status, "unavailable");
+  assert.ok(daily.groupStatus.socketables.unavailableSources.includes("Runes"));
+  assert.ok(daily.groupStatus.crafting.staleSources.includes("Delirium"));
+  assert.ok(!daily.groupStatus.boss_fragments.sources.includes("Delirium"));
+  assert.ok(daily.groupStatus.boss_fragments.sources.includes("Expedition"));
+  assert.ok(daily.groupStatus.popular_uniques.latestObservationAt <= now);
+  assert.equal(daily.sourceFreshness.find(({ source }) => source.type === "Currency").status, "fresh");
 
   const priorGeneration = league.generation;
   const next = store.recordDiscovery(league, { id: "Next", name: "Next" }, null,

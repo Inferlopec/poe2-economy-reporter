@@ -1,4 +1,5 @@
 market:
+  timezone: Europe/Riga
   max_age_hours: 2
   # Map an exact ID from poe.ninja league discovery to its verified UTC start.
   # Use an ISO-8601 string of the form "YYYY-MM-DDTHH:MM:SSZ".
@@ -9,6 +10,11 @@ market:
     stash: []
 
 daily:
+  enabled: true
+  time: "09:00"
+  catch_up_minutes: 180
+  # Optional category overrides. Values are quoted #RRGGBB hex colors.
+  colors: {}
   movers:
     # A limit applies separately to gainers and losers.
     currency_movers:

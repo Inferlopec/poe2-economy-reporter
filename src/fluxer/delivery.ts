@@ -58,7 +58,8 @@ export class OwnedMessages {
     return message;
   }
 
-  async send(key: string, message: Message, eligibleUntil: number, signal: AbortSignal): Promise<DeliveryRow> {
+  async send(key: string, message: Message, eligibleUntil: number, signal: AbortSignal,
+    isEligible?: () => boolean): Promise<DeliveryRow> {
     if (!key.trim() || key.length > 200 || !Number.isSafeInteger(eligibleUntil))
       throw Error("Invalid Fluxer delivery intent");
     validateMessage(message);
@@ -83,13 +84,16 @@ export class OwnedMessages {
     this.busy.add(key);
     try {
       const version = this.nonceVersion ? (await this.rest.gateway(signal)).version : null;
-      if (retry && version !== this.nonceVersion) return this.get(key)!;
+      if ((retry && version !== this.nonceVersion) || isEligible?.() === false) return this.get(key)!;
       if (first && !this.journal.claim(instance, this.bot, key, this.now(),
         version === this.nonceVersion ? version : null)) return this.get(key)!;
       let attempted = false;
       try {
         const response = await this.rest.request("POST", this.root, signal, {
-          channel: this.channel, body, deadline, onAttempt: () => { attempted = true; },
+          channel: this.channel, body, deadline, onAttempt: () => {
+            if (isEligible?.() === false) throw new FluxerError(null, "delivery_cancelled");
+            attempted = true;
+          },
         });
         const sent = this.verify(readMessage(response.data, this.channel), row);
         this.journal.sent(instance, this.bot, key, sent.id, sent.createdAt);

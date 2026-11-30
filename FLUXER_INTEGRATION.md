@@ -55,3 +55,40 @@ node --env-file=.env.fluxer-test scripts/fluxer-smoke.mjs
 ```
 
 When the script logs `awaiting_help`, send `!poe help` from a human account in the [test channel](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944). Inspect the help embed and follow the returned message link in the Fluxer client. The probe records version, status, IDs and result codes. It deletes its own attachment test message after inspecting it. The help response remains available for visual inspection. Pinning can also leave a Fluxer-generated system notice. The probe uses a temporary journal and reports its location if cleanup is unresolved. Use `--rest-only` to repeat the REST checks without starting a Gateway session. The timed nonce probe supports opting in with `FLUXER_NONCE_VERIFIED_VERSION=2026.1130.3209` on this installation. Repeat the timed check after upgrading Fluxer before opting in for another build.
+
+## M4 Daily delivery and rendering
+
+SQLite schema v3 saves the latest scheduled local date, delivery window, destination and complete report before contacting Fluxer. The bot identity is bound before the first send. The existing journal tracks each part by local date and part number, with its own nonce, state, message ID and delivery timestamp. A restart can retry a part that was definitively refused, resume a permitted same-nonce attempt, or recover an accepted post by its journal marker. Successful parts are skipped. A change of bot, instance or Daily channel during the delivery window does not redirect an existing run. A verified league rollover cancels unsent parts and preserves the ownership of messages already sent. A request already in flight can still be accepted during rollover and is journaled for later cleanup.
+
+The default report has seven native embeds across three thematic messages. Higher configured limits may split a theme into sequential parts to stay within the verified 6,000-character aggregate embed limit and per-embed limits. The delivery marker is included in validation. No report rows are dropped to meet the aggregate budget.
+
+On 2026-11-30, build `2026.1130.3209` accepted all three messages with 57 synthetic rows and returned the expected native embed text, colors, fields, and footers on authenticated GET. Client screenshots of the first layout showed wrapping in the exchange fields and Boss Fragments list. The updated samples put each exchange change and boss turnover on its own line, separate gainers from losers, and show league, timestamps and Warmup once per message. The operator reviewed the test samples in the Fluxer desktop client and chose this layout for M4 at the client's current font size.
+
+Neither the individual-message response nor the channel history returned the submitted nonce for the three updated messages. The first embed therefore keeps the visible journal marker used to recover an accepted post after an ambiguous response.
+
+| Sample | Embeds | Aggregate embed characters including marker |
+| --- | ---: | ---: |
+| [Currency Overview](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944/1577045386730668032) | 2 | 739 |
+| [Crafting & Upgrades](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944/1577045387502419968) | 3 | 1,671 |
+| [Equipment & Bossing](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944/1577045388269977600) | 2 | 993 |
+
+The trial layout used single-column exchange rates and item-first movement rows in regular Markdown. The three messages contained seven embeds and 57 synthetic rows. Fluxer returned the expected descriptions, colors, and journal markers. Review in the desktop client favored the clearer separation of the preceding layout. The working renderer again uses inline exchange fields and separate monospaced blocks for gainers and losers.
+
+| Trial sample | Embeds | Aggregate embed characters including marker |
+| --- | ---: | ---: |
+| [Currency Overview](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944/1577046625375748096) | 2 | 714 |
+| [Crafting & Upgrades](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944/1577046625841315840) | 3 | 1,784 |
+| [Equipment & Bossing](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944/1577046626373992448) | 2 | 935 |
+
+A separate [Socketables trial](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944/1577048593892638720) displayed two full-width fields with aligned rows in the desktop client. Daily keeps both monospaced blocks in the embed description, which gives long lists a larger text budget.
+
+To send the full 57-row synthetic report and verify every native embed via REST, use the same disposable channel as the M3 probe. The script uses a temporary database and deletes its own sample messages by default. Pass `--keep` to leave the samples in that channel for visual inspection.
+
+```sh
+npm run build
+FLUXER_API_URL=https://fluxer.inferlo.xyz/api \
+FLUXER_GUILD_ID=1573304726764650496 \
+FLUXER_MARKET_CHANNEL_ID=1576970160328146944 \
+FLUXER_TEST_CHANNEL_ID=1576970160328146944 \
+node --env-file=.env.fluxer-test scripts/fluxer-daily-smoke.mjs --keep
+```

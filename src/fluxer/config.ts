@@ -39,3 +39,9 @@ export function fluxerConfig(env = process.env) {
 }
 
 export type FluxerConfig = ReturnType<typeof fluxerConfig>;
+
+export function dailyChannel(env = process.env): string {
+  const channel = env.FLUXER_DAILY_CHANNEL_ID;
+  if (!snowflake(channel)) throw Error("FLUXER_DAILY_CHANNEL_ID must be the Fluxer Daily channel ID when Daily is enabled");
+  return channel;
+}

@@ -133,7 +133,8 @@ function warmupSettings(raw: unknown): WarmupSettings {
 }
 
 export function analyticsConfig(root: Record<string, unknown>, market: Record<string, unknown>): AnalyticsConfig {
-  const daily = settings(root.daily, "daily", ["movers", "boss_fragments_limit", "socketable_overrides"]);
+  const daily = settings(root.daily, "daily", ["movers", "boss_fragments_limit", "socketable_overrides",
+    "enabled", "time", "catch_up_minutes", "colors"]);
   const moversRaw = settings(daily.movers, "daily.movers", movementGroups);
   const movers = { ...defaults };
   for (const group of movementGroups)
