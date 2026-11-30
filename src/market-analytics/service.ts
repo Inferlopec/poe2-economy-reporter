@@ -126,12 +126,21 @@ class AnalyticsRead {
     return this.store.latestSourceObservations(this.league, source, this.now, key);
   }
 
-  lastKnown(key: string, quote: PriceQuote): ValuedObservation | null {
+  lastKnown(key: string): ValuedObservation | null {
     for (const raw of this.store.itemObservationsNewestFirst(this.league, key, this.now)) {
       const value = this.value(raw);
-      if (value && point(value, quote)) return value;
+      if (value && (value.divine !== null || value.exalted !== null)) return value;
     }
     return null;
+  }
+
+  movement(item: MarketItem, current: ValuedObservation): Movement | null | undefined {
+    const minimum = eligibility(item, this.config);
+    const { activity } = current;
+    if (!minimum || !item.group || item.group === "core_currency" || !activity ||
+        !eligibleActivity(item.group, activity, minimum.minActivity)) return undefined;
+    const change = this.comparison(current, "divine", 24);
+    return change ? { item, change, activity } : null;
   }
 
   comparison(value: ValuedObservation | null, quote: PriceQuote, hours: number) {
@@ -200,6 +209,48 @@ export class MarketAnalytics {
     return this.read(now, (read) => read.coreRates());
   }
 
+  league(now = Date.now()) {
+    return this.read(now, ({ league }) => league);
+  }
+
+  catalog(now = Date.now()) {
+    return this.read(now, ({ league }) => ({ league, items: this.store.catalog(league) }));
+  }
+
+  private *currentPrices(read: AnalyticsRead, matches: (item: MarketItem) => boolean) {
+    const items = new Map(this.store.catalog(read.league).filter(matches).map(item => [item.key, item]));
+    for (const source of this.config.sources) {
+      const health = read.health(source);
+      if (health?.status === "unavailable" || health?.status === "stale") continue;
+      for (const raw of read.latest(source)) {
+        const item = items.get(raw.key);
+        if (!item) continue;
+        const { current } = read.current(raw, health, "divine");
+        if (current && current.divine !== null) yield { item, current, price: current.divine };
+      }
+    }
+  }
+
+  top(matches: (item: MarketItem) => boolean, limit: number, now = Date.now()) {
+    return this.read(now, read => ({
+      league: read.league,
+      entries: [...this.currentPrices(read, matches)].sort((a, b) =>
+        b.price - a.price || (a.item.key < b.item.key ? -1 : a.item.key > b.item.key ? 1 : 0),
+      ).slice(0, limit),
+    }));
+  }
+
+  movers(group: MovementGroup, matches: (item: MarketItem) => boolean, now = Date.now()) {
+    return this.read(now, read => {
+      const candidates: Movement[] = [];
+      for (const { item, current } of this.currentPrices(read, item => item.group === group && matches(item))) {
+        const movement = read.movement(item, current);
+        if (movement) candidates.push(movement);
+      }
+      return { league: read.league, ...rankDailyMovers(group, candidates, this.config.analytics) };
+    });
+  }
+
   item(key: string, now = Date.now()): ItemAnalysis | null {
     return this.read(now, (read) => {
       const item = this.store.item(read.league, key);
@@ -209,7 +260,8 @@ export class MarketAnalytics {
       const [raw] = read.latest(source, key);
       const current = read.current(raw, read.health(source), quote);
       return { league: read.league, item, quote, ...current, ...read.comparisons(current.current, quote),
-        lastKnown: point(current.current, quote) ? current.current : read.lastKnown(key, quote),
+        lastKnown: current.current && (current.current.divine !== null || current.current.exalted !== null)
+          ? current.current : read.lastKnown(key),
         range7d: read.history(key, quote, "7d") };
     });
   }
@@ -271,11 +323,9 @@ export class MarketAnalytics {
             if (!change24h) groupStatusValue.missingHistory++;
             fragments.push({ item, current, turnoverDivine: activity.value, change24h });
           } else {
-            const minimum = eligibility(item, config);
-            if (!minimum || !eligibleActivity(item.group, activity, minimum.minActivity)) continue;
-            const change24h = read.comparison(current, "divine", 24);
-            if (change24h) candidates.get(item.group)!.push({ item, change: change24h, activity });
-            else groupStatusValue.missingHistory++;
+            const movement = read.movement(item, current);
+            if (movement) candidates.get(item.group)!.push(movement);
+            else if (movement === null) groupStatusValue.missingHistory++;
           }
         }
       }

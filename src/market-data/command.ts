@@ -9,6 +9,7 @@ import { FluxerRest } from "../fluxer/rest.js";
 import { DailyRunner } from "../daily/runner.js";
 import { buildDailyReport } from "../daily/report.js";
 import { currentLeagueWarmup, MarketAnalytics } from "../market-analytics/service.js";
+import { MarketCommands } from "../market-commands/commands.js";
 import { lock } from "../storage.js";
 import { VERSION } from "../version.js";
 import { MarketCollector, marketHour } from "./collector.js";
@@ -69,6 +70,7 @@ export async function marketCommand(
       const log = (entry: Record<string, unknown>) => output(JSON.stringify(entry));
       const rest = fluxer ? new FluxerRest(fluxer.apiURL, fluxer.token) : undefined;
       const analytics = new MarketAnalytics(store, config);
+      const market = new MarketCommands(analytics, { ...config.daily, analytics: config.analytics });
       const daily = fluxer && rest && channel
         ? new DailyRunner(store.daily, config.daily, {instance: fluxer.apiURL, guild: fluxer.guild, channel},
           now => buildDailyReport(analytics.daily(now), now, config.daily),
@@ -76,7 +78,7 @@ export async function marketCommand(
             fluxer.nonceVersion ?? null), log)
         : null;
       await runServices(controller, () => collectHours(collector, args[0] === "--once", controller.signal),
-        fluxer && rest ? () => runFluxer(fluxer, store.delivery, log, controller.signal, rest) : undefined,
+        fluxer && rest ? () => runFluxer(fluxer, store.delivery, log, controller.signal, rest, { market }) : undefined,
         daily ? () => daily.run(controller.signal) : undefined);
     } finally {
       store.close();

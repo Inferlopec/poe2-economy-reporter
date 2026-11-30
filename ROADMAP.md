@@ -15,7 +15,7 @@ All milestones are required for the planned 0.4.0 release. M8 requires implement
 | M2 | Market Analytics | M1 | Complete |
 | M3 | Fluxer Integration | M1; shared contracts from M2 | Complete |
 | M4 | Daily Reports | M2, M3 | Complete |
-| M5 | Market Commands | M2, M3 | Planned |
+| M5 | Market Commands | M2, M3 | Complete |
 | M6 | Chase Items | M5, M3 | Planned |
 | M7 | Market Alerts | M2, M3, M6 | Planned |
 | M8 | Mechanic Activity | M1, M2, M7 | Planned |
@@ -148,6 +148,8 @@ See [M4 delivery and Fluxer test evidence](FLUXER_INTEGRATION.md#m4-daily-delive
 - Manual commands return cheap items outside automated filters; `top` is explicitly price-based and `movers` uses documented eligibility and ranking. Invalid args yield useful English usage.
 
 **Deliverables:** command handlers, search, shared item-card and chart renderer, docs and tests.
+
+See [Market commands](README.md#market-commands) for syntax and ranking decisions, and the [M5 Fluxer check](FLUXER_INTEGRATION.md#m5-market-command-card-and-png) for the uploaded chart evidence.
 
 ## M6 — Chase Items
 

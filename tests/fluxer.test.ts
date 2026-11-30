@@ -12,11 +12,14 @@ import { OwnedMessages } from "../dist/fluxer/delivery.js";
 import { FluxerGateway } from "../dist/fluxer/gateway.js";
 import { messageBody, messageLink, safeText, validateMessage } from "../dist/fluxer/message.js";
 import { FluxerRest } from "../dist/fluxer/rest.js";
+import { MarketAnalytics } from "../dist/market-analytics/service.js";
+import { MarketCommands } from "../dist/market-commands/commands.js";
 import { MarketCollector, marketHour } from "../dist/market-data/collector.js";
 import { runServices } from "../dist/market-data/command.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { PoeNinja } from "../dist/market-data/provider.js";
 import { MarketStore } from "../dist/market-data/store.js";
+import { seedMarketCommandExample } from "./fixtures/market-command-example.mjs";
 
 const api = "https://fluxer.example/api";
 const web = "https://fluxer.example";
@@ -474,11 +477,15 @@ test("market collection persists while Fluxer REST is unavailable", async () => 
   }
 });
 
-test("a replayed help event sends one native embed through the bot runtime", async () => {
+test("the bot scopes Market commands, journals multipart PNG responses and ignores replayed events", async () => {
   const config = fluxerConfig({FLUXER_API_URL: api, FLUXER_BOT_TOKEN: token,
     FLUXER_GUILD_ID: guild, FLUXER_MARKET_CHANNEL_ID: channel});
   const store = new MarketStore(":memory:");
   const controller = new AbortController();
+  const marketSettings = marketConfig();
+  seedMarketCommandExample(store, Date.now());
+  const market = new MarketCommands(new MarketAnalytics(store, marketSettings),
+    { ...marketSettings.daily, analytics: marketSettings.analytics });
   let postCount = 0;
   const results: string[] = [];
   const rest = new FluxerRest(api, token, {fetch: async (url, init) => {
@@ -488,8 +495,15 @@ test("a replayed help event sends one native embed through the bot runtime", asy
     assert.equal(new URL(String(url)).pathname, `/api/v1/channels/${channel}/messages`);
     postCount++;
     const payload = rawBody(init);
-    assert.match(payload.embeds[0].description, /!poe help/);
-    return response(sentWire(payload));
+    if (postCount === 1) {
+      assert.match(payload.embeds[0].description, /!poe help/);
+      return response(sentWire(payload));
+    }
+    assert.equal(payload.embeds[0].title, "Affordable Rune");
+    assert.equal(payload.embeds[0].image.url, "attachment://market-history.png");
+    assert.deepEqual(payload.allowed_mentions.parse, []);
+    assert.equal((init!.body as FormData).get("files[0]")?.type, "image/png");
+    return response(sentWire(payload, "108"));
   }});
   const originalSocket = globalThis.WebSocket;
   let socket: MockSocket | undefined;
@@ -497,7 +511,7 @@ test("a replayed help event sends one native embed through the bot runtime", asy
     constructor() { super(); socket = this; }
   } as unknown as typeof WebSocket;
   const botWorker = runFluxer(config, store.delivery, () => {}, controller.signal, rest, {
-    onHelp: (_, id) => results.push(id),
+    market, onHelp: (_, id) => results.push(id),
   });
   try {
     await turn();
@@ -509,9 +523,17 @@ test("a replayed help event sends one native embed through the bot runtime", asy
     socket.dispatch(2, "MESSAGE_CREATE", {...message, author: {id: bot}});
     socket.dispatch(3, "MESSAGE_CREATE", message);
     socket.dispatch(4, "MESSAGE_CREATE", message);
+    const price = {...message, id: "107", content: "!poe price Affordable Rune"};
+    socket.dispatch(5, "MESSAGE_CREATE", {...price, channel_id: "109"});
+    socket.dispatch(6, "MESSAGE_CREATE", price);
+    socket.dispatch(7, "MESSAGE_CREATE", price);
     await turn();
-    assert.equal(postCount, 1);
+    assert.equal(postCount, 2);
     assert.deepEqual(results, [remoteId, remoteId]);
+    const receipt = store.delivery.get(api, bot, `market/${channel}/107`);
+    assert.equal(receipt?.message, "108");
+    assert.equal(receipt?.channel, channel);
+    assert.equal(receipt?.deliveredAt, now);
   } finally {
     controller.abort();
     await botWorker;

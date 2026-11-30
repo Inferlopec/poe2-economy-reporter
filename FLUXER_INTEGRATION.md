@@ -92,3 +92,20 @@ FLUXER_MARKET_CHANNEL_ID=1576970160328146944 \
 FLUXER_TEST_CHANNEL_ID=1576970160328146944 \
 node --env-file=.env.fluxer-test scripts/fluxer-daily-smoke.mjs --keep
 ```
+
+## M5 Market command card and PNG
+
+On 2026-11-30, build `2026.1130.3209` accepted a Market history response generated from a synthetic SQLite catalog through the normal command renderer. The disposable test channel returned a native Rich Embed with the expected title, description and fields on authenticated GET. The inline attachment advertised `image/png` and served the exact uploaded 4,582 bytes. Visual inspection of those bytes confirmed an 800×300 image with Div labels, local coverage, a marked data gap and the latest observation. The [sample message](https://fluxer.inferlo.xyz/channels/1573304726764650496/1576970160328146944/1577054700312723456) remains available for desktop layout inspection. The automated Gateway test exercises human-message routing, channel isolation, multipart send, replay suppression and the durable delivery receipt.
+
+The Market worker identifies response parts by command message ID in the existing journal. Accepted ambiguous sends can be recovered by their marker. If delivery stops partway through a paginated command, a new command is required to regenerate the output. The journal tracks message IDs and delivery times for M9 retention.
+
+```sh
+npm run build
+FLUXER_API_URL=https://fluxer.inferlo.xyz/api \
+FLUXER_GUILD_ID=1573304726764650496 \
+FLUXER_MARKET_CHANNEL_ID=1576970160328146944 \
+FLUXER_TEST_CHANNEL_ID=1576970160328146944 \
+node --env-file=.env.fluxer-test scripts/fluxer-market-smoke.mjs
+```
+
+The probe uses a temporary database and removes its own message after verification. Use `--keep` to leave the message and print the local PNG path, or `--render-only` to produce the fixture PNG offline.

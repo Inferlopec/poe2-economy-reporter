@@ -1,3 +1,4 @@
+import { display, formatTime } from "../market-analytics/display.js";
 import type { DailyAnalysis } from "../market-analytics/service.js";
 import type { MovementGroup } from "../market-analytics/config.js";
 import type { BossFragment, Movement } from "../market-analytics/ranking.js";
@@ -16,12 +17,6 @@ const movementTitle: Record<MovementGroup, string> = {
   currency_movers: "Currency Movers", socketables: "Socketables", crafting: "Crafting Currency",
   lineage_supports: "Lineage Supports", popular_uniques: "Popular Uniques",
 };
-
-function display(value: number | null | undefined, digits = 2): string {
-  if (value == null || !Number.isFinite(value)) return "N/A";
-  return value !== 0 && Math.abs(value) < 0.5 * 10 ** -digits
-    ? value.toExponential(2) : value.toFixed(digits).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
-}
 
 function signed(value: number | null | undefined, digits = 2): string {
   if (value == null || !Number.isFinite(value)) return "N/A";
@@ -42,11 +37,6 @@ function itemName(item: { name: string; variant: string | null }): string {
   const variant = text(item.variant, 34);
   const name = text(item.name, Math.max(12, 86 - variant.length));
   return `${name} — ${variant}`;
-}
-
-function formatTime(time: number, timezone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: timezone, year: "numeric", month: "short", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", timeZoneName: "short" }).format(new Date(time));
 }
 
 function reportContext(data: DailyAnalysis, now: number, timezone: string, sourceStatus: string): string {
