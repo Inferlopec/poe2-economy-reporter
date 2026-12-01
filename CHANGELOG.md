@@ -4,6 +4,7 @@
 
 - Fix premature Fluxer Gateway reconnects when an ACK for a server-requested heartbeat arrives after the next scheduled heartbeat tick. Attempt to resume after a server heartbeat timeout.
 - Remove unknown or malformed `!poe` commands in Market after the bot's full error response is confirmed.
+- Label each Chase graph with its tracked item name and variant so the separate PNG can be matched to its card.
 
 ## 0.4.0-rc.1
 

@@ -70,7 +70,7 @@ function timeBasis(value: ValuedObservation): string {
 
 export function buildItemCard(
   analysis: ItemAnalysis, history: PriceHistory | null, period: HistoryPeriod, now: number, options: CardOptions,
-  retainedCoverage?: string,
+  retainedCoverage?: string, chartTitle?: string,
 ): Message {
   const { item, quote, current, lastKnown: value, range7d, status } = analysis;
   const lastKnown = value !== null && value !== current;
@@ -82,7 +82,7 @@ export function buildItemCard(
     warning.push(activity.kind === "listings" ? "Low listing count behind this estimate" : "Low trading volume");
   const color = item.group ? options.colors[item.group] : categoryColors.currency_movers;
   const thumbnail = safeThumbnail(item.iconUrl);
-  const file = history && retainedCoverage === undefined ? renderMarketChart(history, options.timezone, color) : null;
+  const file = history && retainedCoverage === undefined ? renderMarketChart(history, options.timezone, color, chartTitle) : null;
   const coverage = history?.coverage;
   const date = (time: number) => formatTime(time, options.timezone);
   const range = (series: PriceHistory | null) =>

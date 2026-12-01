@@ -24,11 +24,11 @@ function history(atHours: number[], prices: number[], from = 0, to = 24): PriceH
   };
 }
 
-function decoded(attachment: NonNullable<ReturnType<typeof renderMarketChart>>) {
+function decoded(attachment: NonNullable<ReturnType<typeof renderMarketChart>>, height = 300) {
   const bytes = Buffer.from(attachment.bytes);
   assert.deepEqual([...bytes.subarray(0, 8)], [137,80,78,71,13,10,26,10]);
   assert.equal(bytes.readUInt32BE(16), 800);
-  assert.equal(bytes.readUInt32BE(20), 300);
+  assert.equal(bytes.readUInt32BE(20), height);
   const chunks: Buffer[] = [];
   for (let offset = 8; offset < bytes.length;) {
     const length = bytes.readUInt32BE(offset);
@@ -57,6 +57,22 @@ test("renderer labels the real partial coverage and emits bounded 800x300 PNG", 
       assert.deepEqual([...raster.subarray(offset, offset + 3)], [18, 22, 30]);
     }
   }
+});
+
+test("Chase chart prints the item name above the plot and includes it in alternative text", () => {
+  const series = history([10, 11, 12], [2, 4, 3]);
+  const plain = renderMarketChart(series, "Europe/Riga", 0x55aadd)!;
+  const divine = renderMarketChart(series, "Europe/Riga", 0x55aadd, "Divine Orb")!;
+  const mirror = renderMarketChart(series, "Europe/Riga", 0x55aadd, "Mirror of Kalandra")!;
+  const header = (800 * 3 + 1) * 52;
+  const divinePixels = decoded(divine, 352);
+  const mirrorPixels = decoded(mirror, 352);
+
+  assert.match(divine.description!, /^Divine Orb —/);
+  assert.match(mirror.description!, /^Mirror of Kalandra —/);
+  assert.notDeepEqual(divinePixels.subarray(0, header), mirrorPixels.subarray(0, header));
+  assert.deepEqual(divinePixels.subarray(header), decoded(plain));
+  assert.deepEqual(mirrorPixels.subarray(header), decoded(plain));
 });
 
 test("renderer keeps long history bounded and preserves its extreme/latest colors", () => {

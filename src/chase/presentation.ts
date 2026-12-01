@@ -24,7 +24,7 @@ export function buildChaseCard(
   entry: ChaseEntry, item: ItemAnalysis, history: PriceHistory | null, now: number, options: CardOptions,
   retainedCoverage?: string,
 ): Message {
-  const message = buildItemCard(item, history, "7d", now, options, retainedCoverage);
+  const message = buildItemCard(item, history, "7d", now, options, retainedCoverage, label(itemLabel(item.item), 115));
   const embed = message.embeds![0]!;
   const { baseline, quote } = entry;
   const current = item.lastKnown?.[quote] ?? null;
