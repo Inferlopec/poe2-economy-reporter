@@ -1,3 +1,4 @@
+import type { ChaseService } from "../chase/service.js";
 import type { Message } from "../fluxer/message.js";
 import { formatTime } from "../market-analytics/display.js";
 import type { HistoryPeriod, MarketAnalytics } from "../market-analytics/service.js";
@@ -14,9 +15,11 @@ interface Request {
 }
 
 interface ItemOperation {
-  command: "price" | "history";
+  command: "price" | "history" | "chase add" | "chase remove";
   period: HistoryPeriod;
 }
+
+type ChaseCommands = Pick<ChaseService, "add" | "remove" | "list" | "trackedKeys">;
 
 const topLimit = 10;
 const moverPageSize = 16;
@@ -30,6 +33,9 @@ const usage = {
   movers: "!poe movers <category>",
   top: "!poe top <category>",
   history: "!poe history <name> [24h|7d|30d|league]",
+  "chase add": "!poe chase add <name>",
+  "chase remove": "!poe chase remove <name>",
+  "chase list": "!poe chase list",
   select: "!poe select <number>",
 };
 
@@ -48,6 +54,13 @@ export const marketHelp: Message = { embeds: [{
     { name: "Item aliases", value: "div · ex" }],
 }]};
 
+const chaseHelp = {
+  name: "Chase watchlist",
+  value: `\`${usage["chase add"]}\` — Track an item variant.\n` +
+    `\`${usage["chase remove"]}\` — Stop tracking a variant.\n` +
+    `\`${usage["chase list"]}\` — Show the shared list and card links.`,
+};
+
 export function parseMarketCommand(content: string): { command: string; args: string } | null {
   const match = /^!poe(?:\s+([^\s]+)(?:\s+([\s\S]*))?)?$/i.exec(content.trim());
   return match ? { command: match[1]?.toLowerCase() ?? "", args: (match[2] ?? "").replace(/\s+/gu, " ").trim() } : null;
@@ -61,17 +74,25 @@ const noLeague = () => notice("Market data is unavailable. No current league has
 export class MarketCommands {
   private readonly selections = new MarketSelections<ItemOperation>();
 
-  constructor(private readonly analytics: MarketAnalytics, private readonly options: CardOptions) {}
+  constructor(private readonly analytics: MarketAnalytics, private readonly options: CardOptions,
+    private readonly chase?: ChaseCommands) {}
+
+  private help(): Message[] {
+    if (!this.chase) return [marketHelp];
+    const [embed] = marketHelp.embeds!;
+    return [{ embeds: [{ ...embed, fields: [...embed!.fields!, chaseHelp] }] }];
+  }
 
   run(command: string, args: string, request: Request): Message[] {
     switch (command) {
-      case "": return [marketHelp];
-      case "help": return args ? invalid(command) : [marketHelp];
+      case "": return this.help();
+      case "help": return args ? invalid(command) : this.help();
       case "rates": return args ? invalid(command) : this.rates(request.now);
       case "top":
       case "movers": return this.ranking(command, args, request.now);
       case "price":
       case "history": return this.lookup(command, args, request);
+      case "chase": return this.chaseCommand(args, request);
       case "select": return this.select(args, request);
       default: return notice("Unknown Market command. Use `!poe help` for available commands.");
     }
@@ -79,6 +100,18 @@ export class MarketCommands {
 
   private context(league: CurrentLeague, now: number) {
     return `${label(league.name, 100)} · poe.ninja · Updated ${formatTime(now, this.options.timezone)}`;
+  }
+
+  private chaseCommand(args: string, request: Request): Message[] {
+    if (!this.chase) return notice("Chase is unavailable. The bot has no configured Chase channel.");
+    const [action, ...words] = args.split(" ");
+    const query = words.join(" ");
+    switch (action?.toLowerCase()) {
+      case "add": return this.lookup("chase add", query, request);
+      case "remove": return this.lookup("chase remove", query, request);
+      case "list": return query ? invalid("chase list") : [this.chase.list(request.now)];
+      default: return notice(`Usage: \`${usage["chase add"]}\`, \`${usage["chase remove"]}\`, or \`${usage["chase list"]}\``);
+    }
   }
 
   private rates(now: number): Message[] {
@@ -115,10 +148,12 @@ export class MarketCommands {
 
     const catalog = this.analytics.catalog(now);
     if (!catalog) return noLeague();
-    const matches = searchMarketItems(catalog.items, query);
+    const tracked = command === "chase remove" ? this.chase?.trackedKeys(catalog.league.generation) : undefined;
+    const matches = searchMarketItems(catalog.items, query, tracked);
     const operation = { command, period };
-    if (!matches.length) return notice("No matching item in the current league. Try an item name or alias.");
-    if (matches.length === 1) return this.show(matches[0]!.key, operation, now);
+    if (!matches.length) return notice(tracked ? "No matching tracked item. Use \`!poe chase list\` to see the watchlist."
+      : "No matching item in the current league. Try an item name or alias.");
+    if (matches.length === 1) return this.show(matches[0]!.key, operation, catalog.league.generation, now);
     this.selections.set(user, channel, catalog.league.generation, operation, matches.map(item => item.key), now);
     return [{ embeds: [{
       title: "Multiple item matches",
@@ -139,10 +174,12 @@ export class MarketCommands {
     if (!league) return noLeague();
     const selected = this.selections.select(user, channel, league.generation, Number(args), now);
     if (!selected) return notice("No matching pending selection. Use an offered number or repeat your item query.");
-    return this.show(selected.key, selected.operation, now);
+    return this.show(selected.key, selected.operation, league.generation, now);
   }
 
-  private show(key: string, operation: ItemOperation, now: number): Message[] {
+  private show(key: string, operation: ItemOperation, generation: number, now: number): Message[] {
+    if (operation.command === "chase add" && this.chase) return [this.chase.add(key, generation, now)];
+    if (operation.command === "chase remove" && this.chase) return [this.chase.remove(key, generation, now)];
     const analysis = this.analytics.item(key, now);
     if (!analysis) return notice("That item variant is no longer in the current league. Repeat your item query.");
     const { period } = operation;

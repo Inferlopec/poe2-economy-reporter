@@ -1,11 +1,12 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { ChaseService } from "../chase/service.js";
 import { HOUR } from "../model.js";
 import { runFluxer } from "../fluxer/bot.js";
-import { dailyChannel, fluxerConfig } from "../fluxer/config.js";
+import { chaseChannel, dailyChannel, fluxerConfig, object } from "../fluxer/config.js";
 import { OwnedMessages } from "../fluxer/delivery.js";
-import { FluxerRest } from "../fluxer/rest.js";
+import { FluxerError, FluxerRest } from "../fluxer/rest.js";
 import { DailyRunner } from "../daily/runner.js";
 import { buildDailyReport } from "../daily/report.js";
 import { currentLeagueWarmup, MarketAnalytics } from "../market-analytics/service.js";
@@ -56,6 +57,7 @@ export async function marketCommand(
   const fluxer = command === "start" ? fluxerConfig() : null;
   const config = await loadMarketConfig();
   const channel = fluxer && config.daily.enabled ? dailyChannel() : null;
+  const chaseDestination = fluxer ? chaseChannel() : null;
   // A full-league synchronous reset can block the writer's lock heartbeat.
   const release = await lock(dir, 5 * 60_000);
   const controller = new AbortController();
@@ -70,16 +72,32 @@ export async function marketCommand(
       const log = (entry: Record<string, unknown>) => output(JSON.stringify(entry));
       const rest = fluxer ? new FluxerRest(fluxer.apiURL, fluxer.token) : undefined;
       const analytics = new MarketAnalytics(store, config);
-      const market = new MarketCommands(analytics, { ...config.daily, analytics: config.analytics });
+      const cardOptions = { ...config.daily, analytics: config.analytics };
+      const chase = fluxer && rest && chaseDestination
+        ? new ChaseService(store, analytics, { ...cardOptions, ...config.chase }, {
+          instance: fluxer.apiURL, webURL: fluxer.webURL, guild: fluxer.guild, channel: chaseDestination,
+        }, async signal => {
+          const [bot, {data}] = await Promise.all([
+            rest.botId(signal), rest.request("GET", `/channels/${chaseDestination}`, signal, {channel: chaseDestination}),
+          ]);
+          const channel = object(data);
+          if (channel.id !== chaseDestination || channel.guild_id !== fluxer.guild || channel.type !== 0)
+            throw new FluxerError(null, "invalid_chase_destination");
+          return new OwnedMessages(store.delivery, rest, bot, fluxer.guild, chaseDestination, fluxer.nonceVersion ?? null);
+        }, log)
+        : undefined;
+      const market = new MarketCommands(analytics, cardOptions, chase);
       const daily = fluxer && rest && channel
         ? new DailyRunner(store.daily, config.daily, {instance: fluxer.apiURL, guild: fluxer.guild, channel},
           now => buildDailyReport(analytics.daily(now), now, config.daily),
           async signal => new OwnedMessages(store.delivery, rest, await rest.botId(signal), fluxer.guild, channel,
             fluxer.nonceVersion ?? null), log)
         : null;
-      await runServices(controller, () => collectHours(collector, args[0] === "--once", controller.signal),
+      await runServices(controller, () => collectHours(collector, args[0] === "--once", controller.signal,
+        hour => chase?.collected(hour)),
         fluxer && rest ? () => runFluxer(fluxer, store.delivery, log, controller.signal, rest, { market }) : undefined,
-        daily ? () => daily.run(controller.signal) : undefined);
+        daily ? () => daily.run(controller.signal) : undefined,
+        chase ? () => chase.run(controller.signal) : undefined);
     } finally {
       store.close();
     }
@@ -90,11 +108,14 @@ export async function marketCommand(
   }
 }
 
-async function collectHours(collector: MarketCollector, once: boolean, signal: AbortSignal) {
+async function collectHours(
+  collector: MarketCollector, once: boolean, signal: AbortSignal, completed: (hour: number) => void,
+) {
   while (!signal.aborted) {
     const hour = marketHour(Date.now());
     await collector.collect(hour, signal);
     if (once || signal.aborted) break;
+    completed(hour);
     await sleep(Math.max(0, (hour + 1) * HOUR - Date.now()), undefined, {signal}).catch(error => {
       if (!signal.aborted) throw error;
     });

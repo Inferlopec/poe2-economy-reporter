@@ -35,6 +35,13 @@ export interface Message {
   files?: readonly PngAttachment[];
 }
 
+export interface RetainedInlineImage {
+  id: string;
+  filename: string;
+  url: string;
+  description?: string;
+}
+
 export const messageLimits = {
   content: 4000, embeds: 10, embedTextTotal: 6000, fields: 25,
   title: 256, description: 4096, fieldName: 256, fieldValue: 1024, footer: 2048,
@@ -132,17 +139,31 @@ export function withMarker(message: Message, marker: string): Message {
   return {...message, content: message.content ? `${message.content}\n${marker}` : marker};
 }
 
-export function messageBody(message: Message, edit: boolean, nonce?: string): string | FormData {
+export function messageBody(message: Message, edit: boolean, nonce?: string,
+  retained?: RetainedInlineImage): string | FormData {
   validateMessage(message);
+  if (retained) {
+    let url: URL;
+    try { url = new URL(retained.url); } catch { throw Error("Invalid retained Fluxer inline image"); }
+    const parts = url.pathname.split("/").filter(Boolean);
+    let filename: string;
+    try { filename = decodeURIComponent(parts.at(-1) ?? ""); } catch { filename = ""; }
+    if (!snowflake(retained.id) || !/^[a-z0-9][a-z0-9_-]{0,80}\.png$/i.test(retained.filename) ||
+        !validWebURL(retained.url) || url.protocol !== "https:" || url.username || url.password ||
+        parts.at(-2) !== retained.id || filename !== retained.filename)
+      throw Error("Invalid retained Fluxer inline image");
+    textLength(retained.description, messageLimits.description, "retained image description");
+  }
   const payload = {
     content: message.content ?? (edit ? null : undefined),
     embeds: message.embeds ?? (edit ? [] : undefined),
     allowed_mentions: {parse: [], users: [], roles: [], replied_user: false},
     nonce,
     // On edit the entire list is replaced. Numeric IDs refer to new files[N].
-    attachments: (edit || message.files?.length) ? (message.files ?? []).map((file, id) => ({
-      id, filename: file.filename, content_type: "image/png", description: file.description,
-    })) : undefined,
+    attachments: retained && !message.files?.length ? undefined
+      : (edit || message.files?.length) ? (message.files ?? []).map((file, id) => ({
+        id, filename: file.filename, content_type: "image/png", description: file.description,
+      })) : undefined,
   };
   const json = JSON.stringify(payload);
   if (!message.files?.length) return json;

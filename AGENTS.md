@@ -32,7 +32,7 @@ Read the relevant specification and roadmap sections before implementation. If r
 - Separate complete collection from publication eligibility. Apply approved eligibility before ranking; do not force-fill lists or silently tune thresholds, weights, or membership.
 - Only validated current-league discovery may trigger rollover. Keep league start metadata separate from league selection.
 - Persist delivery intent and state needed for idempotency, cooldowns, quotas, watchlists, and cleanup. Ambiguous sends remain ambiguous until reconciled.
-- Delete only known bot-owned messages. Preserve active Chase cards and the pinned index; a user deletion is a projection failure. Do not bypass Fluxer cleanup by deleting backing storage objects.
+- Delete only known bot-owned messages and completed Market commands as specified in section 10 of the product specification. Preserve active Chase cards and the pinned index; a user deletion is a projection failure. Do not bypass Fluxer cleanup by deleting backing storage objects.
 
 ### External services
 

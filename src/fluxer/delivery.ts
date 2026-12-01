@@ -31,6 +31,27 @@ function digest(message: Message): string {
   return hash.digest("hex");
 }
 
+function retainedInlineImage(message: RemoteMessage): {id: string; filename: string; url: string; description?: string} {
+  for (const raw of message.embeds) {
+    const image = object(object(raw).image);
+    if (typeof image.url !== "string") continue;
+    let url: URL;
+    try { url = new URL(image.url); } catch { continue; }
+    if (url.protocol !== "https:" || url.username || url.password) continue;
+    const parts = url.pathname.split("/").filter(Boolean);
+    const [channel, id, encodedFilename] = parts.slice(-3);
+    let filename: string;
+    try { filename = decodeURIComponent(encodedFilename ?? ""); } catch { continue; }
+    if (channel !== message.channel || !snowflake(id) ||
+        !/^[a-z0-9][a-z0-9_-]{0,80}\.png$/i.test(filename) ||
+        (typeof image.content_type === "string" && image.content_type !== "image/png")) continue;
+    return {id, filename, url: image.url,
+      ...(typeof image.description === "string" && image.description.trim()
+        ? {description: image.description} : {})};
+  }
+  throw new FluxerError(null, "owned_message_has_no_application_inline_png");
+}
+
 export type Presence = {state: "present"; message: RemoteMessage} | {state: "absent" | "unknown"};
 
 export class OwnedMessages {
@@ -180,13 +201,37 @@ export class OwnedMessages {
     }
   }
 
-  async edit(key: string, message: Message, signal: AbortSignal): Promise<RemoteMessage> {
+  async edit(key: string, message: Message, signal: AbortSignal,
+    retained?: RemoteMessage): Promise<RemoteMessage> {
     const row = this.owned(key);
     validateMessage(message);
-    const body = messageBody(withMarker(message, marker(row.nonce)), true);
+    let projection = message;
+    let attachment: ReturnType<typeof retainedInlineImage> | undefined;
+    if (retained) {
+      this.verify(retained, row);
+      attachment = retainedInlineImage(retained);
+      const embeds = message.embeds ?? [];
+      const hasReplacementImage = Boolean(message.files?.length || embeds.some(embed => embed.image));
+      if (!hasReplacementImage) {
+        const [first, ...rest] = embeds;
+        if (!first) throw new FluxerError(null, "cannot_retain_png_without_embed");
+        projection = {...message, embeds: [{...first, image: {url: attachment.url,
+          ...(attachment.description ? {description: attachment.description} : {})}}, ...rest]};
+      } else {
+        attachment = undefined;
+      }
+    }
+    const body = messageBody(withMarker(projection, marker(row.nonce)), true, undefined, attachment);
     const {data} = await this.rest.request("PATCH", `${this.root}/${row.message}`, signal,
       {channel: this.channel, body});
     return this.verify(readMessage(data, this.channel), row);
+  }
+
+  discard(key: string): boolean {
+    if (!key.startsWith("chase/") || this.busy.has(key)) return false;
+    const row = this.get(key);
+    if (!row) return false;
+    return this.journal.discard(this.rest.apiURL, this.bot, key);
   }
 
   async pin(key: string, pinned: boolean, signal: AbortSignal): Promise<void> {

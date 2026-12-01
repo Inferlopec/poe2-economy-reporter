@@ -1,6 +1,6 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: M1–M5 complete; M6–M10 planned (see the milestone table).
+Status: M1–M6 complete; M7–M10 planned (see the milestone table).
 Scope authority: [specification](SPECIFICATION.md). Repository rules: [AGENTS.md](../AGENTS.md).
 
 ## Delivery strategy
@@ -16,7 +16,7 @@ All milestones are required for the planned 0.4.0 release. M8 requires implement
 | M3 | Fluxer Integration | M1; shared contracts from M2 | Complete |
 | M4 | Daily Reports | M2, M3 | Complete |
 | M5 | Market Commands | M2, M3 | Complete |
-| M6 | Chase Items | M5, M3 | Planned |
+| M6 | Chase Items | M5, M3 | Complete |
 | M7 | Market Alerts | M2, M3, M6 | Planned |
 | M8 | Mechanic Activity | M1, M2, M7 | Planned |
 | M9 | Lifecycle & Retention | M4–M8 | Planned |
@@ -26,31 +26,10 @@ Dependencies indicate functional prerequisites, not permission to delay safety-c
 
 ## Completed milestones
 
-M1–M5 are complete: market collection and analytics, Fluxer integration, Daily reports, and Market commands. Their verified provider and server behavior is recorded in the [integration guides](integrations/README.md) and [dated verification records](verification/README.md). Changes visible to users are listed in the [changelog](../CHANGELOG.md).
+- M1–M5 delivered market collection and analytics, Fluxer integration, Daily reports, and Market commands. See the [integration guides](integrations/README.md) and [dated verification records](verification/README.md).
+- M6 delivered a shared variant watchlist with persistent Chase cards, a pinned index, and recovery after outages, message deletion, and league rollover. See the [Chase verification](verification/2026-12-01-chase.md).
 
-## M6 — Chase Items
-
-**Goal:** a reliable shared ten-item watchlist with persistent cards and pinned navigation.
-
-### Work
-
-- Implement add/remove/list, using M5 search and selection. Everyone can add/remove any item. Default max 10; each variant separate. No target prices, roles, preloaded items or personal notes.
-- Persist tracking intent, initial valid price/date, item and variant identity, message ID, index ID and reconciliation state. DB is source of truth.
-- Implement shared Market card template with status, tracking date, Price when added and Since added (signed absolute/percent), 7d graph. Handle missing initial baseline explicitly.
-- Create one pinned index including count/limit, names, prices, Δ24h, links and empty-state instructions. Refresh on modifications and hourly.
-- Hourly refresh after fresh observation: edit same card and replace PNG even if price unchanged; keep previous chart on stale/source failure, update status. Distinguish item absent from source outage. Recover manually deleted cards/index, preserve identities and links.
-- Implement race-safe add/remove/refresh, retry cleanup, duplicate add returns current card, re-add after removal establishes new baseline. Keep market history when removing watchlist entry.
-- Preserve message ownership so retention does not touch active cards/index.
-
-### Tests and acceptance
-
-- Empty initialization yields one pinned index; ten entries allowed, eleventh rejected with understandable message; repeated add does not consume quota or reset baseline.
-- Concurrent requests cannot exceed cap or create duplicate entries; remove during refresh cannot resurrect item. Duplicate names/variants resolve correctly.
-- Restart preserves cards/index/baselines, edits in place, recreates confirmed deleted messages, does not recreate on transient failures; update links when ID changes.
-- Unavailable/stale item retains history and resumes automatically; all participants can manage watchlist. Removed entry is not restored by reconciliation.
-- Live test validates PNG replacement, pin/index links and layout. If physical cleanup not yet confirmed, record explicit M9 blocker; do not run unbounded production graph refresh as a test.
-
-**Deliverables:** Chase service/reconciliation, DB state, pinned index/card formatting, handlers, tests.
+See the [changelog](../CHANGELOG.md) for user-visible changes.
 
 ## M7 — Market Alerts
 
@@ -98,9 +77,12 @@ M1–M5 are complete: market collection and analytics, Fluxer integration, Daily
 
 **Goal:** bounded storage and consistent application/message state through restarts, outages and league changes.
 
+**Release blocker:** physical reclamation of Fluxer PNGs remains unverified. The [M6 probe](verification/2026-12-01-chase.md) verified replacement and status edits on the message.
+
 ### Work
 
-- Implement hourly bot-owned message retention: Daily/Alerts 72h, Market 24h; active Chase/index unlimited. Use durable ownership journal and expiry timestamps; never delete user content or unrelated bot posts. Retry transient errors; confirmed 404 means already absent.
+- Implement hourly bot-owned message retention: Daily/Alerts 72h, Market 24h; active Chase/index unlimited. Use durable ownership journal and expiry timestamps; preserve unrelated posts. Retry transient errors; confirmed 404 means already absent.
+- Delete completed `!poe` commands in `#market` under the [command cleanup rules](SPECIFICATION.md#10-fluxer-integration-and-message-retention). Test complete, partial, and ambiguous replies and channel isolation.
 - Integrate full automatic league rollover: safely invalidate old collection/publication state, erase prior catalog/history/alert state/watchlist, delete old Daily/Alerts/Chase cards and reset pinned index. Keep deployment settings. Market responses expire normally. Maintain minimal durable cleanup IDs during outages; do not keep old price history.
 - Harden reconciliation across interrupted cleanup, startup, manual message deletion and concurrent commands. Document SQLite disk reclamation behavior and validate actual footprint after reset.
 - Execute physical attachment cleanup gate from specification on representative self-hosted server. Create one card, record storage baseline and IDs, replace PNG 100 times, inspect original objects/bytes after supported GC delay, then delete card and verify final cleanup. Include Market retention deletion. Record server version/backend/cache/GC behavior. If PATCH leaks, test supported explicit attachment deletion and safe failure ordering. Obtain approval for any change to hourly graph refresh.
@@ -130,7 +112,7 @@ M1–M5 are complete: market collection and analytics, Fluxer integration, Daily
 ### Tests and acceptance
 
 - M1–M9 acceptance criteria are satisfied for the supported release scope. Installed API compatibility and physical attachment reclamation for hourly PNG replacement are release gates. Unverified production turnover semantics can be recorded as a limitation for the disabled, tested Mechanic Activity module.
-- All automated tests, typecheck and build pass; Docker starts using documented settings, maintains state and survives restart. User messages never deleted. No secret leakage.
+- All automated tests, typecheck and build pass; Docker starts using documented settings, maintains state and survives restart. Verify the approved Market command cleanup and preservation of other user messages. No secret leakage.
 - Verify agreed defaults: six core rates, 57 maximum Daily rows, 09:00 Europe/Riga, hourly observations, full current-league history, two-hour freshness, 10 Chase entries, 7-day Warmup, 3/5/2 daily alert-message budgets, 72/72/24h retention. Config overrides tested.
 - Verify exclusions and no duplicate messages in tested recovery cases. Report any platform-level limits on exactly-once behavior.
 - Version and changelog prepared consistently for approval; do not commit, tag, publish images or deploy without explicit instruction.

@@ -51,6 +51,9 @@ daily:
   socketable_overrides: {}
   boss_fragments_limit: 5
 
+chase:
+  max_items: 10
+
 ranking:
   weights: {percent: 0.40, absolute: 0.35, activity: 0.25}
 

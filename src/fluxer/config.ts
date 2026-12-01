@@ -45,3 +45,10 @@ export function dailyChannel(env = process.env): string {
   if (!snowflake(channel)) throw Error("FLUXER_DAILY_CHANNEL_ID must be the Fluxer Daily channel ID when Daily is enabled");
   return channel;
 }
+
+export function chaseChannel(env = process.env): string | null {
+  const channel = env.FLUXER_CHASE_CHANNEL_ID;
+  if (!channel) return null;
+  if (!snowflake(channel)) throw Error("FLUXER_CHASE_CHANNEL_ID must be the Fluxer Chase channel ID");
+  return channel;
+}

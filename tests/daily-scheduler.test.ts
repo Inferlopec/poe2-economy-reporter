@@ -273,14 +273,16 @@ test("schema v2 upgrades without changing existing ownership rows", async () => 
       digest: "digest", nonce: "nonce", requestedAt: start, eligibleUntil: start + minute});
     store.close();
     const previous = new DatabaseSync(path);
-    previous.exec("DROP TABLE daily_run; PRAGMA user_version = 2;");
+    previous.exec(`DROP INDEX chase_active_slot; DROP INDEX chase_retired_order;
+      DROP TABLE chase_cleanup_cursor; DROP TABLE chase_projections; DROP TABLE chase_entries;
+      DROP TABLE daily_run; PRAGMA user_version = 2;`);
     previous.close();
     store = new MarketStore(path, true);
     assert.equal(store.status().daily, null);
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 3);
+      assert.equal(store.status().schemaVersion, 4);
       assert.equal(store.delivery.get(target.instance, bot, "help/100/120")?.state, "pending");
       assert.equal(store.daily.latest(), null);
     } finally { store.close(); }

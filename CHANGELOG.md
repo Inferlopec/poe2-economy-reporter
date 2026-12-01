@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add a shared Chase watchlist with variant-aware commands, persistent price cards, and a pinned index. Cards keep their last chart during source outages.
 - Add Market commands for core rates, variant-aware item lookup, fresh price rankings, eligible 24h movers and price history with gap-aware PNG charts.
 - Publish a scheduled Daily market report in Fluxer with six exchange rates, ranked price movements, active boss fragments and source health, with persistent per-message delivery and same-day catch-up.
 - Add a Fluxer bot with `!poe help`, Rich Embeds, PNG replacement and a durable message delivery journal. Hourly collection continues during Fluxer outages.

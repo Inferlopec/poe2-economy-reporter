@@ -70,6 +70,7 @@ function timeBasis(value: ValuedObservation): string {
 
 export function buildItemCard(
   analysis: ItemAnalysis, history: PriceHistory | null, period: HistoryPeriod, now: number, options: CardOptions,
+  retainedCoverage?: string,
 ): Message {
   const { item, quote, current, lastKnown: value, range7d, status } = analysis;
   const lastKnown = value !== null && value !== current;
@@ -81,7 +82,7 @@ export function buildItemCard(
     warning.push(activity.kind === "listings" ? "Low listing count behind this estimate" : "Low trading volume");
   const color = item.group ? options.colors[item.group] : categoryColors.currency_movers;
   const thumbnail = safeThumbnail(item.iconUrl);
-  const file = history ? renderMarketChart(history, options.timezone, color) : null;
+  const file = history && retainedCoverage === undefined ? renderMarketChart(history, options.timezone, color) : null;
   const coverage = history?.coverage;
   const date = (time: number) => formatTime(time, options.timezone);
   const range = (series: PriceHistory | null) =>
@@ -102,10 +103,10 @@ export function buildItemCard(
       { name: "6h", value: changeLabel(analysis.change6h), inline: true },
       { name: "24h", value: changeLabel(analysis.change24h), inline: true },
       { name: "7d", value: changeLabel(analysis.change7d), inline: true },
-      { name: `History (${period})`, value: file && coverage
+      { name: `History (${period})`, value: retainedCoverage ?? (file && coverage
         ? `${date(coverage.firstAt)} – ${date(coverage.lastAt)} · ${coverage.count} observations` +
           (period === "7d" ? "" : `\nLow / high · ${range(history)}`)
-        : "N/A · fewer than two distinct priced observation times" },
+        : "N/A · fewer than two distinct priced observation times") },
     ],
     footer: { text: [`${label(analysis.league.name, 100)} · poe.ninja`,
       value && `${lastKnown ? "Last known · " : ""}${timeBasis(value)} ${date(value.at)}`,

@@ -47,24 +47,25 @@ function editDistanceAtMost(left: string, right: string, limit: number): number 
   return previous[right.length]!;
 }
 
-export function searchMarketItems(items: readonly MarketItem[], query: string): MarketItem[] {
+export function searchMarketItems(items: readonly MarketItem[], query: string, allowedKeys?: ReadonlySet<string>): MarketItem[] {
   if (typeof query !== "string" || query.length > MAX_QUERY_LENGTH) return [];
   const term = normalized(query);
   if (!term) return [];
   const candidates = items.filter(({ source, sourceId }) => includeItem(source, sourceId));
+  const allowed = (item: MarketItem) => !allowedKeys || allowedKeys.has(item.key);
   const matchesExact = (item: MarketItem, target: string) =>
     normalized(item.name) === target || normalized(item.sourceId) === target || normalized(itemLabel(item)) === target;
   const exact = candidates.filter(item => matchesExact(item, term));
-  if (exact.length) return exact.slice(0, 5);
+  if (exact.length) return exact.filter(allowed).slice(0, 5);
   const alias = aliases.get(term);
   if (alias) {
     const aliased = candidates.filter(item => matchesExact(item, alias));
-    if (aliased.length) return aliased.slice(0, 5);
+    if (aliased.length) return aliased.filter(allowed).slice(0, 5);
   }
 
   const partial = candidates.filter((item) => {
     const name = normalized(item.name);
-    return name.includes(term) || normalized(item.sourceId).includes(term) || normalized(itemLabel(item)).includes(term);
+    return allowed(item) && (name.includes(term) || normalized(item.sourceId).includes(term) || normalized(itemLabel(item)).includes(term));
   });
   if (partial.length) return partial.slice(0, 5);
 
@@ -74,6 +75,7 @@ export function searchMarketItems(items: readonly MarketItem[], query: string): 
   const byConfidence = (a: (typeof matches)[number], b: (typeof matches)[number]) =>
     a.distance - b.distance || (a.item.key < b.item.key ? -1 : a.item.key > b.item.key ? 1 : 0);
   for (const item of candidates) {
+    if (!allowed(item)) continue;
     const distance = editDistanceAtMost(term, normalized(item.name), maxDistance);
     if (distance <= maxDistance) {
       matches.push({ item, distance });

@@ -54,6 +54,12 @@ export class DeliveryJournal {
       .get(instance, bot, key) as unknown as DeliveryRow | undefined) ?? null;
   }
 
+  discard(instance: string, bot: string, key: string): boolean {
+    return this.db.prepare(`DELETE FROM fluxer_delivery
+      WHERE instance = ? AND bot = ? AND key = ? AND state IN ('pending', 'deleted')`)
+      .run(instance, bot, key).changes === 1;
+  }
+
   reserve(instance: string, bot: string, intent: DeliveryIntent): DeliveryRow {
     this.db.prepare(`INSERT INTO fluxer_delivery
       (instance, bot, key, guild, channel, digest, nonce, eligibleUntil, requestedAt, checkedAt, state)

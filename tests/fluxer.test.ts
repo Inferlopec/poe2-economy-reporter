@@ -351,7 +351,9 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
     let store = new MarketStore(path);
     store.close();
     const old = new DatabaseSync(path);
-    old.exec(`DROP TABLE daily_run; DROP TABLE fluxer_delivery; PRAGMA user_version = 1;
+    old.exec(`DROP INDEX chase_active_slot; DROP INDEX chase_retired_order;
+      DROP TABLE chase_cleanup_cursor; DROP TABLE chase_projections; DROP TABLE chase_entries;
+      DROP TABLE daily_run; DROP TABLE fluxer_delivery; PRAGMA user_version = 1;
       INSERT INTO current_league (singleton, id, name, generation, selectedAt) VALUES (1, 'Old', 'Old', 1, ${now});`);
     old.close();
     store = new MarketStore(path, true);
@@ -364,7 +366,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
       assert.equal(store.delivery.get(api, bot, "missing"), null);
     } finally { store.close(); }
     const db = new DatabaseSync(path, {readOnly: true});
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 3);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 4);
     db.close();
   } finally {
     await rm(dir, {recursive: true, force: true});

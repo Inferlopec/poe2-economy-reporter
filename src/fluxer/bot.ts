@@ -71,7 +71,7 @@ export async function runFluxer(
       const now = Date.now();
       if (!Number.isFinite(timestamp) || timestamp > now + 60_000 || timestamp + responseLifetime <= now) return;
       const key = `${help ? "help" : "market"}/${config.channel}/${id}`;
-      const loggedCommand = ["help", "rates", "price", "history", "top", "movers", "select"].includes(command)
+      const loggedCommand = ["help", "rates", "price", "history", "top", "movers", "chase", "select"].includes(command)
         ? command : "unknown";
       try {
         const existing = owned.get(key);

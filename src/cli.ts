@@ -20,12 +20,13 @@ export async function main(
     return;
   }
   if (command === "check" && args.length === 1) {
-    const { dailyChannel, fluxerConfig } = await import("./fluxer/config.js");
+    const { chaseChannel, dailyChannel, fluxerConfig } = await import("./fluxer/config.js");
     const { loadMarketConfig } = await import("./market-data/config.js");
     const fluxer = fluxerConfig();
     const market = await loadMarketConfig();
     output(JSON.stringify({version: VERSION, status: "configuration_valid", guild: fluxer.guild,
-      marketChannel: fluxer.channel, dailyChannel: market.daily.enabled ? dailyChannel() : null, sources: market.sources.length}));
+      marketChannel: fluxer.channel, dailyChannel: market.daily.enabled ? dailyChannel() : null,
+      chaseChannel: chaseChannel(), sources: market.sources.length}));
     return;
   }
   if (command !== "preview" || args[1] !== "--demo") throw Error(usage);
