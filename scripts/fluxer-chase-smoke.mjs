@@ -70,11 +70,17 @@ async function smoke() {
       return result.message;
     };
     const image = async (card, expected) => {
-      const embedImage = object(object(card.embeds[0]).image);
-      assert.equal(embedImage.content_type, "image/png");
-      const url = new URL(embedImage.url);
+      assert.equal(card.embeds[0].image, undefined);
+      assert.equal(card.attachments.length, 1);
+      const [attachment] = card.attachments;
+      assert.equal(attachment.contentType, "image/png");
+      const { data } = await rest.request("GET", `/channels/${channel}/messages/${card.id}`, signal, {channel});
+      assert.equal(data.author.id, bot);
+      const raw = data.attachments.find(file => file.id === attachment.id);
+      const url = new URL(raw.url);
       const [imageChannel, id, filename] = url.pathname.split("/").slice(-3);
-      assert.ok(url.protocol === "https:" && imageChannel === channel && snowflake(id) && filename === expected.filename);
+      assert.ok(url.protocol === "https:" && imageChannel === channel && id === attachment.id &&
+        snowflake(id) && filename === attachment.filename);
       const response = await fetch(url, {redirect: "error", signal});
       assert.ok(response.ok && response.headers.get("content-type")?.split(";")[0] === "image/png");
       assert.ok(Buffer.from(await response.arrayBuffer()).equals(expected.bytes));

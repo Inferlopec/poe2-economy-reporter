@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { object } from "../fluxer/config.js";
 import type { OwnedMessages } from "../fluxer/delivery.js";
@@ -29,7 +30,6 @@ interface ProjectionContent {
   slot: string;
   generation: number | null;
   signature: string;
-  retainChart?: boolean;
   render: (remote?: RemoteMessage) => Message;
 }
 
@@ -37,17 +37,19 @@ const retryIntervalMs = 60_000;
 const passTimeoutMs = 60_000;
 const cleanupLimit = 12;
 
-function freeze(signature: string, message: Message): string {
+type ChartEdit = { previous: string | null; phase: "patch" | "delete" };
+
+function freeze(signature: string, message: Message, chartEdit?: ChartEdit): string {
   const { files, ...text } = message;
-  return JSON.stringify({ signature, message: { ...text, ...(files ? {
+  return JSON.stringify({ signature, chartEdit, message: { ...text, ...(files ? {
     files: files.map(file => ({ ...file, bytes: Buffer.from(file.bytes).toString("base64") })),
   } : {}) } });
 }
 
-function thaw(payload: string): { signature: string; message: Message } {
-  const saved = JSON.parse(payload) as { signature: string; message: FrozenMessage };
+function thaw(payload: string): { signature: string; message: Message; chartEdit?: ChartEdit | undefined } {
+  const saved = JSON.parse(payload) as { signature: string; message: FrozenMessage; chartEdit?: ChartEdit };
   const { files, ...text } = saved.message;
-  return { signature: saved.signature, message: { ...text, ...(files ? {
+  return { signature: saved.signature, chartEdit: saved.chartEdit, message: { ...text, ...(files ? {
     files: files.map(file => ({ ...file, bytes: Buffer.from(file.bytes, "base64") })),
   } : {}) } };
 }
@@ -57,7 +59,7 @@ function historyCoverage(remote: RemoteMessage): string | undefined {
   const fields: unknown[] = Array.isArray(embed.fields) ? embed.fields : [];
   const history = fields.map(object).find(field => field.name === "History (7d)")?.value;
   return typeof history === "string" && history.trim() && history.length <= messageLimits.fieldValue ? history
-    : typeof object(embed.image).url === "string" ? "Previous chart · observation coverage unavailable" : undefined;
+    : remote.attachments.length || typeof object(embed.image).url === "string" ? "Previous chart · observation coverage unavailable" : undefined;
 }
 
 function analysisSignature(item: ItemAnalysis) {
@@ -225,14 +227,15 @@ export class ChaseService {
         slot: entry.id,
         generation: entry.generation,
         signature: JSON.stringify(analysisSignature(item)),
-        retainChart: item.status !== "fresh",
         render: (remote?: RemoteMessage) => {
           // A deleted stale card can rebuild coverage from its last valid observation.
           const historyAt = item.lastKnown?.observation.fetchedAt;
           const history = item.status !== "fresh" && historyAt !== undefined && !remote
             ? this.analytics.history(entry.itemKey, "7d", historyAt) : item.range7d;
           const coverage = remote && item.status !== "fresh" ? historyCoverage(remote) ?? "N/A" : undefined;
-          return buildChaseCard(entry, item, history, now, this.options, coverage);
+          const message = buildChaseCard(entry, item, history, now, this.options, coverage);
+          delete message.embeds?.[0]?.image;
+          return message;
         },
       };
       await attempt("card", () => this.project(content, owned, destination, signal));
@@ -290,7 +293,13 @@ export class ChaseService {
         if (presence.state === "present") remote = presence.message;
         const payload = this.store.chase.projection(slot)?.payload;
         if (payload) {
-          applied = thaw(payload).signature;
+          const frozen = thaw(payload);
+          if (frozen.chartEdit) {
+            if (!remote) return false;
+            remote = await this.applyChartEdit(owned, key, remote, frozen, frozen.chartEdit, signal, eligible);
+            if (!eligible()) return sameLeague();
+          }
+          applied = frozen.signature;
           this.store.chase.setApplied(key, applied);
         }
       } else if (row?.state === "deleted") {
@@ -317,8 +326,22 @@ export class ChaseService {
       }
 
       if (applied !== signature && remote) {
-        const retain = content.retainChart && typeof object(object(remote.embeds[0]).image).url === "string";
-        remote = await owned.edit(key, render(remote), signal, retain ? remote : undefined, eligible);
+        const inlineChart = slot !== chaseIndexSlot && typeof object(object(remote.embeds[0]).image).url === "string";
+        const message = render(remote);
+        const file = message.files?.[0];
+        if (slot !== chaseIndexSlot && file) {
+          if (inlineChart)
+            throw new FluxerError(null, "chase_inline_chart_migration_required");
+          if (remote.attachments.length > 1)
+            throw new FluxerError(null, "unexpected_chase_attachments");
+          const chartEdit: ChartEdit = { previous: remote.attachments[0]?.id ?? null, phase: "patch" };
+          const update = { ...message, files: [{ ...file, filename: `chase-${randomUUID()}.png` }] };
+          this.store.chase.setPayload(key, freeze(signature, update, chartEdit));
+          remote = await this.applyChartEdit(owned, key, remote, {signature, message: update}, chartEdit, signal, eligible);
+        } else {
+          remote = await owned.edit(key, message, signal, inlineChart ? remote : undefined, eligible,
+            slot === chaseIndexSlot ? undefined : remote.attachments[0]?.id);
+        }
         if (!eligible()) return sameLeague();
         this.store.chase.setApplied(key, signature);
         applied = signature;
@@ -328,4 +351,45 @@ export class ChaseService {
     }
     return false;
   }
+
+  private async applyChartEdit(owned: OwnedMessages, key: string, remote: RemoteMessage,
+    frozen: {signature: string; message: Message}, intent: ChartEdit,
+    signal: AbortSignal, eligible: () => boolean): Promise<RemoteMessage> {
+    const filename = frozen.message.files?.[0]?.filename;
+    const findNew = (message: RemoteMessage) => {
+      const current = message.attachments.find(file => file.filename === filename && file.contentType === "image/png" && file.id !== intent.previous);
+      if (message.attachments.some(file => file.id !== current?.id && file.id !== intent.previous))
+        throw new FluxerError(null, "unexpected_chase_attachments");
+      return current;
+    };
+    const read = async () => {
+      const presence = await owned.presence(key, signal);
+      if (presence.state !== "present") throw new FluxerError(null, "chase_chart_unavailable");
+      return presence.message;
+    };
+    let current = findNew(remote);
+    if (intent.phase === "patch") {
+      if (intent.previous && !remote.attachments.some(file => file.id === intent.previous))
+        throw new FluxerError(null, "chase_previous_attachment_missing");
+      if (!current) {
+        await owned.edit(key, frozen.message, signal, undefined, eligible, intent.previous ?? undefined);
+        remote = await read();
+        current = findNew(remote);
+      }
+      if (!current || (intent.previous && !remote.attachments.some(file => file.id === intent.previous)))
+        throw new FluxerError(null, "chase_chart_replacement_unconfirmed");
+      if (intent.previous) {
+        this.store.chase.setPayload(key, freeze(frozen.signature, frozen.message, {...intent, phase: "delete"}));
+      }
+    }
+    if (!current) throw new FluxerError(null, "chase_chart_replacement_unconfirmed");
+    if (intent.previous && remote.attachments.some(file => file.id === intent.previous)) {
+      await owned.deleteAttachment(key, remote, intent.previous, signal, eligible);
+      remote = await read();
+    }
+    if (remote.attachments.length !== 1 || findNew(remote)?.id !== current.id)
+      throw new FluxerError(null, "chase_chart_cleanup_unconfirmed");
+    return remote;
+  }
+
 }

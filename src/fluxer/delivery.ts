@@ -206,7 +206,7 @@ export class OwnedMessages {
   }
 
   async edit(key: string, message: Message, signal: AbortSignal,
-    retained?: RemoteMessage, isEligible?: () => boolean): Promise<RemoteMessage> {
+    retained?: RemoteMessage, isEligible?: () => boolean, retainAttachment?: string): Promise<RemoteMessage> {
     const row = this.owned(key);
     validateMessage(message);
     let projection = message;
@@ -225,12 +225,26 @@ export class OwnedMessages {
         attachment = undefined;
       }
     }
-    const body = messageBody(withMarker(projection, marker(row.nonce)), true, undefined, attachment);
+    const body = messageBody(withMarker(projection, marker(row.nonce)), true, undefined, attachment, retainAttachment);
     const {data} = await this.rest.request("PATCH", `${this.root}/${row.message}`, signal,
       {channel: this.channel, body, onAttempt: () => {
         if (isEligible?.() === false) throw new FluxerError(null, "delivery_cancelled");
       }});
     return this.verify(readMessage(data, this.channel), row);
+  }
+
+  async deleteAttachment(key: string, remote: RemoteMessage, id: string, signal: AbortSignal,
+    isEligible: () => boolean): Promise<void> {
+    const row = this.owned(key);
+    this.verify(remote, row);
+    if (!remote.attachments.some(file => file.id === id))
+      throw new FluxerError(null, "owned_attachment_missing");
+    await this.rest.request("DELETE", `${this.root}/${row.message}/attachments/${id}`, signal, {
+      channel: this.channel,
+      onAttempt: () => {
+        if (!isEligible()) throw new FluxerError(null, "delivery_cancelled");
+      },
+    });
   }
 
   discard(key: string): boolean {

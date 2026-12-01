@@ -80,6 +80,14 @@ versions() {
 
 For SeaweedFS, record reported used, deleted and compacted bytes if the installed version exposes those metrics. On the host you can also record total local volume bytes using `sudo du -s -B1 -- "$seaweed_volume_root"` after setting the volume path from the deployment mounts. Label shared volume totals as shared. For remote S3, obtain any physical byte or delayed reclamation evidence from the storage operator. A missing object in a listing establishes absence from that namespace. Compaction, retained versions and shared storage require their own measurements.
 
+## Validate retain-then-delete replacement
+
+Use a fresh private probe directory and take a fresh storage baseline. Export `FLUXER_M9_CHASE_LAYOUT=attachment` and `FLUXER_M9_PATCH_TRANSPORT=multipart` before seed and keep them set through deletion. Run the checkpoints below with `probe workaround` in the replacement row. The default inline layout and `probe replace` reproduce the leak. See the [operator results](../verification/2026-12-01-lifecycle-retention.md#retain-then-delete-follow-up).
+
+The workaround phase appends a PNG while retaining the previous attachment ID. It checks both IDs and downloads the new PNG before issuing DELETE for the old ID. It then reads the same message and checks the new PNG again. The phase logs each pending deletion before sending it. If interrupted, rerun `probe workaround` with the same directory. It reads the current message and finishes pending cleanup before uploading again. The probe locks the run directory across phases. Use a single directory for the entire run.
+
+Compare all 100 logged superseded keys against the filesystem snapshot after replacement. The baseline, current Chase PNG and Market PNG should account for all originals in the channel at that point. After message deletion, the snapshot should match the baseline. Record the outcome under the M9 storage gate with the installed build, backend and UTC timings.
+
 ## Run and measure
 
 Run the phases in order and save the storage snapshot before moving on. For a versioned backend, run `versions > "$storage_output/STAGE.versions.json"` at each checkpoint using its stage name.

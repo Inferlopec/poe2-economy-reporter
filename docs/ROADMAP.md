@@ -1,11 +1,11 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: M1–M6 complete, M7 implemented with live launch calibration pending, M9 implemented with the storage gate blocked, M10 planned, M8 deferred.
+Status: M1–M6 complete, M7 implemented with live launch calibration pending, M9 complete, M10 planned, M8 deferred.
 Scope authority: [specification](SPECIFICATION.md). Repository rules: [AGENTS.md](../AGENTS.md).
 
 ## Delivery strategy
 
-Continue the 0.4.0 sequence with M9 and M10. Inspect and reuse suitable existing code before changing it. Do not treat this roadmap as authorization to start a milestone; each step requires the user's instruction. Keep the project buildable and report results before proceeding.
+M10 is the next planned 0.4.0 milestone. Inspect and reuse suitable existing code before changing it. Do not treat this roadmap as authorization to start a milestone; each step requires the user's instruction. Keep the project buildable and report results before proceeding.
 
 The planned 0.4.0 release requires M1–M7, M9 and M10. A required production behavior that depends on an unverified external contract remains blocked until validation. Unit tests or mocks cannot substitute for physical-storage or installed-server integration tests. Do not tag or publish a release without explicit approval.
 
@@ -19,7 +19,7 @@ The planned 0.4.0 release requires M1–M7, M9 and M10. A required production be
 | M6 | Chase Items | M5, M3 | Complete |
 | M7 | Market Alerts | M2, M3, M6 | Implemented, live calibration pending |
 | M8 | [Mechanic Activity](#m8--mechanic-activity) | M1, M2, M7 | Deferred beyond 0.4.0 |
-| M9 | Lifecycle & Retention | M4–M7 | Implemented, physical storage gate blocked |
+| M9 | Lifecycle & Retention | M4–M7 | Complete |
 | M10 | Release | M1–M7, M9 | Planned |
 
 Dependencies indicate functional prerequisites, not permission to delay safety-critical behavior. Design idempotency, timestamps, league isolation, configuration validation and message ownership into the first relevant milestone; M9 hardens and integrates their lifecycle behavior rather than introducing them for the first time.
@@ -43,7 +43,7 @@ Confirmed currency-rate and item-price alerts, Warmup in Daily and Alerts, and d
 
 The retention and rollover coordinator, command cleanup journal, and diagnostics are implemented. The [M9 verification record](verification/2026-12-01-lifecycle-retention.md) tracks local acceptance and storage evidence.
 
-**Remaining hard gate:** on Fluxer build `2026.1130.3209`, 100 superseded Chase PNGs remained on disk after their message was deleted. Explicit deletion of one detached attachment returned HTTP 404. Collect the delayed filesystem and cache observations and verify a supported cleanup sequence with safe failure ordering. Obtain approval for any change to hourly graph refresh. M9 and the release remain blocked until the physical PNG lifecycle is verified.
+The installed storage probe confirmed reclamation for 100 ordinary Chase PNG replacements. The installed application smoke test verified the adopted Chase update path. See the [M9 verification record](verification/2026-12-01-lifecycle-retention.md#retain-then-delete-follow-up).
 
 ## M10 — Release
 

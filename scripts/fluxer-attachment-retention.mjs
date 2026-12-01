@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import lockfile from "proper-lockfile";
+import { messageBody } from "../dist/fluxer/message.js";
 import { join } from "node:path";
 import { buildChaseCard } from "../dist/chase/presentation.js";
 import { fluxerConfig, object, snowflake } from "../dist/fluxer/config.js";
@@ -30,15 +33,21 @@ function renameChart(message, filename) {
   ] };
 }
 
-async function attachment(message, outgoing, channel, signal, verifyBytes) {
+function chartImage(message) {
+  if (!message.fileAttachments) return object(object(message.embeds[0]).image);
+  const files = [...message.fileAttachments].sort((a, b) => b.filename.localeCompare(a.filename));
+  return object(files[0]);
+}
+
+async function attachment(message, outgoing, channel, signal, verifyBytes, retainedId) {
   const [file] = outgoing.files;
-  const image = object(object(message.embeds[0]).image);
+  const image = chartImage(message);
   assert.equal(image.content_type, "image/png");
   const url = new URL(image.url);
   const [prefix, imageChannel, id, filename] = url.pathname.split("/").slice(-4);
   assert.ok(url.protocol === "https:" && !url.username && !url.password &&
     prefix === "attachments" && imageChannel === channel && snowflake(id) && filename === file.filename);
-  assert.ok(message.attachments.every(entry => entry.id === id));
+  assert.ok(message.attachments.every(entry => entry.id === id || entry.id === retainedId));
   if (verifyBytes) {
     const response = await fetch(url, { signal, redirect: "error" });
     assert.ok(response.ok && response.headers.get("content-type")?.split(";")[0] === "image/png");
@@ -74,10 +83,122 @@ function probeCharts(settings, at, channel) {
   } finally { store.close(); }
 }
 
+async function uploadChart(rest, channel, file, signal) {
+  const { data } = await rest.request("POST", `/channels/${channel}/attachments`, signal, {
+    channel, body: JSON.stringify({ attachments: [{
+      id: 0, filename: file.filename, file_size: file.bytes.length, content_type: "image/png",
+    }] }),
+  });
+  const plan = object(data).attachments;
+  assert.ok(Array.isArray(plan) && plan.length === 1, "Expected one upload plan");
+  const upload = object(plan[0]);
+  assert.ok(upload.id === 0 && upload.upload_mode === "singlepart" &&
+    upload.filename === file.filename && upload.file_size === file.bytes.length &&
+    upload.content_type === "image/png" && typeof upload.upload_filename === "string" &&
+    upload.upload_filename.length > 0 && typeof upload.upload_url === "string", "Unexpected PNG upload plan");
+  let url;
+  try { url = new URL(upload.upload_url); } catch { throw Error("Invalid presigned upload URL"); }
+  assert.ok(url.protocol === "https:" && !url.username && !url.password, "Invalid presigned upload URL");
+  const response = await fetch(url, {
+    method: "PUT", signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), redirect: "error",
+    headers: { "content-type": "image/png" }, body: file.bytes,
+  });
+  await response.body?.cancel();
+  assert.ok(response.ok, `Presigned PNG upload returned HTTP ${response.status}`);
+  return { upload_filename: upload.upload_filename, file_size: file.bytes.length };
+}
+
+async function replaceWithCleanup(rest, present, charts, channel, signal) {
+  const target = Number(process.env.FLUXER_M9_REPLACEMENT_LIMIT ?? replacements);
+  assert.ok(Number.isInteger(target) && target >= 1 && target <= replacements, "Invalid replacement limit");
+  const transport = process.env.FLUXER_M9_PATCH_TRANSPORT ?? "multipart";
+  assert.ok(["multipart", "json"].includes(transport), "Invalid PATCH transport");
+  let remote = await present(chaseKey);
+  const messageId = remote.id;
+  const path = `/channels/${channel}/messages/${messageId}`;
+  const inspect = async () => {
+    assert.equal(remote.id, messageId);
+    const url = new URL(chartImage(remote).url);
+    const step = Number(/\/m9-chase-(\d{3})\.png$/.exec(url.pathname)?.[1]);
+    assert.ok(Number.isInteger(step) && step <= replacements, "Unexpected Chase chart");
+    const id = url.pathname.split("/").at(-2);
+    const old = remote.attachments.filter(entry => entry.id !== id);
+    assert.ok(old.length <= 1, "Unexpected additional attachments");
+    if (old.length) {
+      assert.ok(step > 0);
+      assert.equal(old[0].filename, chaseFilename(step - 1));
+    }
+    await attachment(remote, charts[step], channel, signal, true, old[0]?.id);
+    return { step, id, old: old[0] };
+  };
+
+  let current = await inspect();
+  while (current.old || current.step < target) {
+    if (!current.old) {
+      const previous = current;
+      const chart = charts[previous.step + 1];
+      const body = messageBody(chart, true);
+      const payload = JSON.parse(body.get("payload_json"));
+      // Preserve the probe ownership marker and send retained snowflakes as strings.
+      payload.embeds[0].footer = { text: object(object(remote.embeds[0]).footer).text };
+      payload.attachments.push({ id: previous.id });
+      let patchBody;
+      if (transport === "json") {
+        Object.assign(payload.attachments[0], await uploadChart(rest, channel, chart.files[0], signal));
+        patchBody = JSON.stringify(payload);
+      } else {
+        body.set("payload_json", JSON.stringify(payload));
+        patchBody = body;
+      }
+      log({ event: "replacement_patch", transport, message: messageId, previousAttachment: previous.id });
+      await rest.request("PATCH", path, signal, { channel, body: patchBody });
+      remote = await present(chaseKey);
+      current = await inspect();
+      assert.equal(current.step, previous.step + 1);
+      assert.equal(current.old?.id, previous.id, "PATCH did not retain the old PNG");
+      assert.notEqual(current.id, previous.id);
+    }
+
+    const pending = current;
+    log({ event: "pending_attachment_delete", message: messageId, attachment: pending.old.id,
+      objectKey: `attachments/${channel}/${pending.old.id}/${pending.old.filename}` });
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      let failure;
+      try {
+        await rest.request("DELETE", `${path}/attachments/${pending.old.id}`, signal, { channel });
+      } catch (error) {
+        failure = error;
+      }
+      remote = await present(chaseKey);
+      current = await inspect();
+      assert.equal(current.id, pending.id);
+      if (!current.old) {
+        log({ event: "attachment_removed_from_message", message: messageId, attachment: pending.old.id });
+        break;
+      }
+      assert.equal(current.old.id, pending.old.id);
+      if (attempt === 3) throw failure ?? Error("DELETE left the old PNG attached");
+      if (failure instanceof FluxerError && failure.status >= 400 && failure.status < 500 &&
+          ![408, 429].includes(failure.status)) throw failure;
+      const delay = Math.max(250 * 2 ** (attempt - 1), (failure?.retryAt ?? 0) - Date.now());
+      if (delay > 15_000) throw failure;
+      await sleep(delay, undefined, { signal });
+    }
+  }
+}
+
 async function main() {
   const [phase, dir, extra] = process.argv.slice(2);
-  assert.ok(dir && !extra && ["seed", "replace", "delete"].includes(phase),
-    "Usage: fluxer-attachment-retention.mjs seed|replace|delete <private-run-directory>");
+  assert.ok(dir && !extra && ["seed", "replace", "workaround", "delete"].includes(phase),
+    "Usage: fluxer-attachment-retention.mjs seed|replace|workaround|delete <private-run-directory>");
+  const unlock = await lockfile.lock(dir);
+  try { await run(phase, dir); } finally { await unlock(); }
+}
+
+async function run(phase, dir) {
+  const layout = process.env.FLUXER_M9_CHASE_LAYOUT ?? "inline";
+  assert.ok(["inline", "attachment"].includes(layout), "Invalid Chase layout");
+  assert.ok(phase !== "replace" || layout === "inline", "Use workaround for regular attachments");
   const config = fluxerConfig();
   const channel = process.env.FLUXER_M9_TEST_CHANNEL_ID;
   assert.ok(channel && channel === config.channel, "Use the same disposable channel for both M9 and Market");
@@ -94,12 +215,13 @@ async function main() {
   const statePath = join(dir, "run.json");
   if (phase === "seed") {
     const at = Date.now();
-    try { await writeFile(statePath, JSON.stringify({ scope, at }), { flag: "wx", mode: 0o600 }); }
+    try { await writeFile(statePath, JSON.stringify({ scope, at, layout }), { flag: "wx", mode: 0o600 }); }
     catch (error) { if (error.code !== "EEXIST") throw error; }
   }
   const state = JSON.parse(await readFile(statePath, "utf8"));
   assert.deepEqual(scope, state.scope, "Instance, version or destination changed");
-  log({ event: "phase", phase, ...scope });
+  assert.equal(layout, state.layout ?? "inline", "Chase layout changed");
+  log({ event: "phase", phase, layout, ...scope });
 
   const settings = marketConfig();
   const store = new MarketStore(join(dir, "probe.sqlite"), false, settings.retention);
@@ -108,7 +230,14 @@ async function main() {
   const present = async key => {
     const result = await owned.presence(key, signal);
     assert.equal(result.state, "present");
-    return result.message;
+    const message = result.message;
+    if (layout !== "attachment" || key !== chaseKey) return message;
+    const { data } = await rest.request("GET", `/channels/${channel}/messages/${message.id}`, signal, { channel });
+    assert.equal(data.id, message.id);
+    assert.equal(data.author.id, bot);
+    assert.deepEqual(data.attachments.map(({ id, filename }) => ({ id, filename })),
+      message.attachments.map(({ id, filename }) => ({ id, filename })));
+    return { ...message, fileAttachments: data.attachments };
   };
   try {
     if (phase === "delete") {
@@ -148,6 +277,9 @@ async function main() {
     }
 
     const charts = probeCharts(settings, state.at, channel);
+    if (layout === "attachment") {
+      for (const chart of charts.chase) delete chart.embeds[0].image;
+    }
     if (phase === "seed") {
       for (const [key, chart] of [[chaseKey, charts.chase[0]], [marketKey, charts.market]]) {
         if (owned.get(key)?.state === "unknown") await owned.reconcile(signal);
@@ -155,6 +287,11 @@ async function main() {
         assert.equal(row.state, "sent", "Wait a minute and rerun seed to reconcile an ambiguous send");
         await attachment(await present(key), chart, channel, signal, true);
       }
+      return;
+    }
+
+    if (phase === "workaround") {
+      await replaceWithCleanup(rest, present, charts.chase, channel, signal);
       return;
     }
 

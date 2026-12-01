@@ -68,8 +68,13 @@ function fakeChannel(now: () => number) {
         const message = {
           id: key, channel_id: target.channel, author: {id: bot, bot: true}, timestamp: new Date(now()).toISOString(),
           content: body.content ?? "", pinned: prior?.pinned ?? false, mentions: [], mention_roles: [],
-          mention_everyone: false, attachments: [], embeds: body.embeds.map((embed: any) => {
-            if (!upload) return embed;
+          mention_everyone: false, attachments: [
+            ...(body.attachments === undefined ? prior?.attachments ?? [] : (prior?.attachments ?? [])
+              .filter(file => body.attachments.some(entry => entry.id === file.id))),
+            ...(upload && !body.embeds.some(embed => embed.image?.url === `attachment://${upload.name}`)
+              ? [{id: String(++id), filename: upload.name, content_type: "image/png"}] : []),
+          ], embeds: body.embeds.map((embed: any) => {
+            if (!upload || !embed.image) return embed;
             assert.equal(embed.image.url, `attachment://${upload.name}`);
             return {...embed, image: {
               ...embed.image, content_type: "image/png",
@@ -80,6 +85,15 @@ function fakeChannel(now: () => number) {
         state.messages.set(key, message);
         state.after?.(method, path, body);
         return json(message);
+      }
+      if (method === "DELETE" && path.includes("/attachments/")) {
+        const [messageId, , attachmentId] = path.split("/").slice(-3);
+        const message = state.messages.get(messageId!);
+        if (!message?.attachments.some(file => file.id === attachmentId))
+          return json({code: "UNKNOWN_MESSAGE"}, 404);
+        message.attachments = message.attachments.filter(file => file.id !== attachmentId);
+        state.after?.(method, path, body);
+        return new Response(null, {status: 204});
       }
       if (path.startsWith(root + "/")) {
         const key = path.split("/").at(-1)!;
@@ -224,7 +238,7 @@ test("fresh same-price observations replace the PNG in place; repeat, stale, out
   await ctx.refresh();
   const second = ctx.card(affordable.name);
   assert.equal(second.id, first.id);
-  assert.notEqual(second.embeds[0].image.url, first.embeds[0].image.url);
+  assert.notEqual(second.attachments[0].id, first.attachments[0].id);
   assert.equal(field(ctx.card(noPrice.name), "Price when added"), "N/A");
   assert.equal(field(ctx.card(noPrice.name), "Since added"), "N/A");
   assert.equal(ctx.server.calls.filter(call => call.method === "PATCH" && call.path.endsWith(first.id) && call.upload).length, 1);
@@ -232,7 +246,7 @@ test("fresh same-price observations replace the PNG in place; repeat, stale, out
   ctx.at(start + 2 * HOUR);
   ctx.store.recordOverview(ctx.league, poll("Runes", "exchange", ctx.now(), "unchanged"));
   await ctx.refresh();
-  assert.equal(ctx.card(affordable.name).embeds[0].image.url, second.embeds[0].image.url);
+  assert.equal(ctx.card(affordable.name).attachments[0].id, second.attachments[0].id);
   ctx.at(start + 3 * HOUR);
   ctx.store.recordOverview(ctx.league, poll("Runes", "exchange", ctx.now(), "unavailable"));
   await ctx.refresh();
@@ -240,24 +254,70 @@ test("fresh same-price observations replace the PNG in place; repeat, stale, out
   assert.match(unavailable.embeds[0].description, /Source unavailable/);
   assert.equal(field(unavailable, "Last known price"), "0.02 Div / 8 Ex");
   assert.equal(field(unavailable, "History (7d)"), field(second, "History (7d)"));
-  assert.equal(unavailable.embeds[0].image.url, second.embeds[0].image.url);
+  assert.equal(unavailable.attachments[0].id, second.attachments[0].id);
   const patch = ctx.server.calls.findLast(call => call.method === "PATCH" && call.path.endsWith(first.id));
   assert.equal(patch.upload, null);
-  assert.equal(Object.hasOwn(patch.body, "attachments"), false);
+  assert.deepEqual(patch.body.attachments, [{id: second.attachments[0].id}]);
   assert.match(ctx.index().embeds[0].description, /Affordable Rune.*Source unavailable/);
   ctx.at(start + 4 * HOUR);
   sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [noPrice]);
   await ctx.refresh();
   unavailable = ctx.card(affordable.name);
   assert.match(unavailable.embeds[0].description, /Item unavailable in the latest catalog/);
-  assert.equal(unavailable.embeds[0].image.url, second.embeds[0].image.url);
+  assert.equal(unavailable.attachments[0].id, second.attachments[0].id);
   ctx.at(start + 5 * HOUR);
   sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...affordable, price: 0.03}]);
   await ctx.refresh();
   const resumed = ctx.card(affordable.name);
   assert.equal(resumed.id, first.id);
-  assert.notEqual(resumed.embeds[0].image.url, second.embeds[0].image.url);
+  assert.notEqual(resumed.attachments[0].id, second.attachments[0].id);
   assert.equal(field(resumed, "Since added"), "+0.01 Div · +50%");
+});
+
+test("Chase resumes an interrupted chart replacement using the owned message and durable edit", async t => {
+  const ctx = setup(t, true);
+  ctx.run("!poe chase add Affordable Rune");
+  await ctx.refresh();
+  const original = ctx.card(affordable.name);
+  const old = original.attachments[0].id;
+  ctx.at(start + HOUR);
+  sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...affordable, price: 0.03}]);
+
+  const patchPath = `${root}/${original.id}`;
+  const deletePath = `${patchPath}/attachments/${old}`;
+  // Fluxer commits PATCH, but its response never arrives.
+  ctx.server.state.after = (method, path) => {
+    if (method === "PATCH" && path === patchPath) throw Error("Connection interrupted");
+  };
+  assert.equal(await ctx.refresh(), true);
+  const staged = ctx.card(affordable.name);
+  assert.equal(staged.attachments.length, 2);
+  const replacementId = staged.attachments.find(file => file.id !== old).id;
+  assert.equal(ctx.server.calls.some(call => call.path === deletePath), false);
+
+  // The next process confirms both attachments and persists cleanup before a failed DELETE.
+  ctx.restart();
+  ctx.server.state.after = undefined;
+  ctx.server.state.before = async (method, path) => {
+    if (method === "DELETE" && path === deletePath) return Response.json({code: "SERVICE_UNAVAILABLE"}, {status: 503});
+  };
+  assert.equal(await ctx.refresh(), true);
+  assert.equal(ctx.card(affordable.name).attachments.length, 2);
+
+  // A later DELETE succeeds remotely but the response is lost.
+  ctx.server.state.before = undefined;
+  ctx.server.state.after = (method, path) => {
+    if (method === "DELETE" && path === deletePath) throw Error("Connection interrupted");
+  };
+  assert.equal(await ctx.refresh(), true);
+  assert.equal(ctx.card(affordable.name).attachments.length, 1);
+
+  ctx.restart();
+  ctx.server.state.after = undefined;
+  assert.equal(await ctx.refresh(), false);
+  assert.equal(ctx.card(affordable.name).id, original.id);
+  assert.equal(ctx.card(affordable.name).attachments[0].id, replacementId);
+  assert.equal(ctx.server.calls.filter(call => call.method === "PATCH" && call.path === patchPath && call.upload).length, 1);
 });
 
 test("only a confirmed deletion rotates card/index IDs, repairs links and repins the index", async t => {

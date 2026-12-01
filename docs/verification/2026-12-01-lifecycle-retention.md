@@ -20,7 +20,7 @@ The next league's first hour reused 324 pages without increasing the main file. 
 
 ## Fluxer storage gate
 
-**Blocked.** On build `2026.1130.3209` in a single Docker container on Ubuntu 24, the operator located filesystem originals on the `fluxer-data` volume under `objects/fluxer/attachments/<channel>`. At 17:44:21 UTC the disposable channel's baseline contained seven files, including two earlier M6 Chase chart IDs. The [operator procedure](../integrations/FLUXER-ATTACHMENT-PROBE.md) tracked the new M9 keys separately.
+**Initial inline test.** On build `2026.1130.3209` in a single Docker container on Ubuntu 24, the operator located filesystem originals on the `fluxer-data` volume under `objects/fluxer/attachments/<channel>`. At 17:44:21 UTC the disposable channel's baseline contained seven files, including two earlier M6 Chase chart IDs. The [operator procedure](../integrations/FLUXER-ATTACHMENT-PROBE.md) tracked the new M9 keys separately.
 
 | Check | Operator evidence |
 | --- | --- |
@@ -30,4 +30,21 @@ The next league's first hour reused 324 pages without increasing the main file. 
 | Message deletion, 17:52:47 UTC | The Market retention worker reported one deletion, with no failures or unresolved results. Authenticated readback confirmed absence of Market message `1577380501704933376` and Chase message `1577380500312424448`. |
 | Filesystem snapshots after deletion, 17:53:00 and 17:54:49 UTC | The current Chase PNG and the Market PNG were absent. All 100 superseded Chase PNGs remained in both snapshots, totaling 1,457,197 logical and 1,642,496 allocated bytes. |
 
-The immediate snapshots show that the tested PATCH plus message DELETE sequence left superseded originals on disk. A delayed snapshot and cache or thumbnail measurements are still pending. Explicit deletion of an already detached attachment did not reclaim the tested object. The storage gate remains blocked pending evidence of a bounded attachment lifecycle.
+The immediate snapshots show that the tested PATCH plus message DELETE sequence left superseded originals on disk. A delayed snapshot and cache or thumbnail measurements are still pending. Explicit deletion of an already detached attachment did not reclaim the tested object. The inline layout failed the storage gate.
+
+
+The operator identified the cause in Fluxer build `2026.1130.3209` (commit `226531c2fb8aec67b17319667bc3a2c309361438`). A PATCH that omits an old attachment removes its `attachment_lookup` row while the original stays on disk. Subsequent attachment and message deletion cannot reclaim the detached original. The operator found no guaranteed background cleanup for these originals.
+
+### Retain-then-delete follow-up
+
+The same build and filesystem backend were tested with two attachment layouts. The initial follow-up baseline contained 107 originals, including the 100 leaked by the previous run.
+
+| Check | Operator evidence |
+| --- | --- |
+| Inline PNG with multipart PATCH | Sending the old ID and filename returned HTTP 400 `INVALID_FORM_BODY`. Sending only the old ID uploaded chart 001 and kept message `1577388029297819648`, but GET did not expose the old attachment. Explicit DELETE of the detached chart 000 returned HTTP 404 `UNKNOWN_MESSAGE`. Both files were present on disk before the next PATCH. |
+| Inline PNG with presigned PUT and JSON PATCH | PATCH uploaded chart 002 to the same message. GET showed only the new chart under `embed.image` and an empty `attachments` array. Charts 001 and 002 were both on disk. After message cleanup, charts 000 and 001 remained, bringing the next baseline to 109 files. |
+| Single ordinary attachment control | Multipart PATCH kept both attachment IDs. Explicit DELETE returned 204. The message ID stayed unchanged, GET showed only the new attachment, and the filesystem snapshot showed only the new original. |
+| 100 ordinary attachment replacements | The probe confirmed 100 removals from Chase message `1577391286053240832`, checking that the new PNG was readable and that the message ID stayed unchanged. The filesystem snapshot had 111 files. Its only additions to the 109-file baseline were Market PNG `1577391286061629441` (14,336 bytes) and Chase chart 100 `1577391668162723844` (12,620 bytes). |
+| Final message deletion | At 18:32 UTC the Market retention worker and Chase cleanup both confirmed deletion. The final filesystem snapshot matched the 109-file baseline exactly. |
+
+Physical deletion passed for ordinary message attachments. The inline Chase layout still leaks originals on this build. The ordinary attachment layout was later approved and implemented in the Chase reconciler. The series above exercised the storage probe. A separate installed smoke test through `ChaseService` passed on build `2026.1130.3209`. Chase message `1577394463574065152` kept its ID through two replacements and a source outage. The test read back one ordinary PNG after each update, compared its bytes with the renderer output, verified index links and pinning, and cleaned up the test messages. The complete local suite passed 235/235. Cache and thumbnail reclamation were outside the follow-up measurements.

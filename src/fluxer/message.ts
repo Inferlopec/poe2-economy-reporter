@@ -140,7 +140,7 @@ export function withMarker(message: Message, marker: string): Message {
 }
 
 export function messageBody(message: Message, edit: boolean, nonce?: string,
-  retained?: RetainedInlineImage): string | FormData {
+  retained?: RetainedInlineImage, retainAttachment?: string): string | FormData {
   validateMessage(message);
   if (retained) {
     let url: URL;
@@ -154,16 +154,19 @@ export function messageBody(message: Message, edit: boolean, nonce?: string,
       throw Error("Invalid retained Fluxer inline image");
     textLength(retained.description, messageLimits.description, "retained image description");
   }
+  if (retainAttachment !== undefined && (!edit || !snowflake(retainAttachment)))
+    throw Error("Invalid retained Fluxer attachment ID");
+  const files = (message.files ?? []).map((file, id) => ({
+    id, filename: file.filename, content_type: "image/png", description: file.description,
+  }));
   const payload = {
     content: message.content ?? (edit ? null : undefined),
     embeds: message.embeds ?? (edit ? [] : undefined),
     allowed_mentions: {parse: [], users: [], roles: [], replied_user: false},
     nonce,
-    // On edit the entire list is replaced. Numeric IDs refer to new files[N].
-    attachments: retained && !message.files?.length ? undefined
-      : (edit || message.files?.length) ? (message.files ?? []).map((file, id) => ({
-        id, filename: file.filename, content_type: "image/png", description: file.description,
-      })) : undefined,
+    // Numeric IDs refer to new files[N]; string IDs retain ordinary attachments.
+    attachments: retainAttachment !== undefined ? [...files, {id: retainAttachment}]
+      : retained && !files.length ? undefined : (edit || files.length) ? files : undefined,
   };
   const json = JSON.stringify(payload);
   if (!message.files?.length) return json;
