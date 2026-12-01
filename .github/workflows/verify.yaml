@@ -22,5 +22,8 @@ jobs:
       - run: docker build -t reporter:test .
       - run: docker run --rm --network none reporter:test preview --demo
       - run: docker run --rm --network none reporter:test preview --demo --all
+      - run: docker compose -f compose.yaml -f compose.build.yaml config --quiet
       - run: docker compose -f compose.market.yaml config --quiet
+      - run: docker compose -f compose.market.yaml -f compose.market.build.yaml config --quiet
       - run: bash tests/market-data-container.sh reporter:test
+      - run: bash tests/reporter-compose.sh reporter:test

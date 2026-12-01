@@ -248,7 +248,9 @@ Respect retry-after and API limits. When delivery is unavailable, keep collectin
 
 One bot identity for every channel, Bot REST API and Gateway (for text commands). No webhook transport or separate retention bot. Use configurable self-hosted base URL, discover/validate API version and gateway endpoint as documented, and support reconnect/resume/backoff. Verify installed-version permissions and gateway events/intents. The bot needs channel visibility, send and embed rights, attachment uploads, access to its own message edits and deletions, and pin rights in Chase. Verify `READ_MESSAGE_HISTORY` in channels where the bot reconciles messages. Fluxer can return `404 UNKNOWN_MESSAGE` for messages outside the visible history, so confirm that the message is absent before recreating a card or index. Do not request Administrator unless independently required by a documented, approved deployment decision. Prevent mentions from user-derived content. Keep token in environment (`FLUXER_BOT_TOKEN`), not committed YAML or logs.
 
-Expected message-edit operation: PATCH message endpoint with multipart attachment upload and replacement attachment array; exact route prefix, payload, retained/new attachment IDs and image reference format must be verified. Preserve message ID on update. Handle API rate limits centrally, including route-specific headers and retry-after; do not rely on an unverified hardcoded rate limit. Use a durable journal for bot-owned messages, IDs, destination and creation/delivery time. Use a durable delivery identity for each send. When the installed Fluxer version's [nonce deduplication](https://docs.fluxer.com/http-api/messages/#create-message) is verified, reuse the same nonce in the same channel within the verified deduplication window. The public documentation specifies five minutes. Reconcile outside that window using a deterministic identifier available on retrieved bot-owned messages and a bounded search. Keep the outcome `unknown` when the result cannot be established. Retry an ambiguous POST only with verified deduplication or definitive evidence that it did not create a message, and only while the original delivery is still eligible. Exactly-once delivery cannot be promised if platform primitives are insufficient; explain tested guarantees and residual risks.
+Preserve the Chase message ID on update. Upload the new chart as an ordinary attachment, keep the old chart attached until authenticated readback confirms the new one, then delete the old attachment explicitly. See the [Fluxer integration contract](integrations/FLUXER.md) for the verified requests.
+
+Handle API rate limits centrally, including route-specific headers and retry-after. Use a durable journal for bot-owned messages, IDs, destination and creation/delivery time. Use a durable delivery identity for each send. When nonce deduplication is verified on the installed Fluxer version, reuse the same nonce in the same channel within the verified window. The public documentation specifies five minutes. Reconcile outside that window using a deterministic identifier available on retrieved bot-owned messages and a bounded search. Keep the outcome `unknown` when the result cannot be established. Retry an ambiguous POST only with verified deduplication or definitive evidence that it did not create a message, and only while the original delivery is still eligible. Delivery guarantees depend on the verified deduplication window and the messages visible in bounded history. [Fluxer nonce contract](https://docs.fluxer.com/http-api/messages/#create-message)
 
 Retention: Daily 3 days, Alerts 3 days, Market bot responses 24h, Chase active cards/index unlimited. All configurable. Check hourly and delete only known bot-owned messages past expiry. Preserve unrelated bot and channel content. Protect active cards and pinned index; removed/old-league Chase entries are explicit lifecycle deletions, not TTL. Treat confirmed absence as already gone and retry transient failures without losing journal state. No retention-induced deletion of SQLite price history. At league change remove previous Daily/Alerts and Chase cards as specified above.
 
@@ -268,49 +270,7 @@ At ten cards/hour, 120 days × 24 × 10 = 28,800 replacement uploads; at 50–10
 
 ## 11. Configuration and operation
 
-Validated centralized configuration; use current project's conventions where compatible. Example below is a proposed shape, not an existing file or final schema:
-
-```yaml
-fluxer:
-  api_url: https://fluxer.example.com/api
-  channels:
-    daily: "CHANNEL_ID"
-    alerts: "CHANNEL_ID"
-    market: "CHANNEL_ID"
-    chase_items: "CHANNEL_ID"
-market:
-  poll_interval_minutes: 60
-  max_age_hours: 2
-  timezone: Europe/Riga
-daily:
-  time: "09:00"
-  enabled: true
-chase:
-  max_items: 10
-  refresh_interval_minutes: 60
-history:
-  retention: current_league
-ranking:
-  weights: {percent: 0.40, absolute: 0.35, activity: 0.25}
-alerts:
-  compare_hours: 6
-  confirmations: 2
-  quotas: {currency: 3, item: 5}
-  cooldown_hours: {currency: 6, item: 12}
-league_warmup:
-  enabled: true
-  launch_hours: 48
-  early_until_hours: 96
-  stabilization_until_hours: 168
-  multipliers: {launch: 2, early: 2, stabilization: 1.5, established: 1}
-retention:
-  daily_hours: 72
-  alerts_hours: 72
-  market_hours: 24
-  cleanup_interval_minutes: 60
-```
-
-Add all category-level Daily/alert thresholds, limits, optional subcategory overrides, enable/disable controls, colors, retry/freshness policy and other documented parameters to actual validated config. Document diagnostics. Secrets via environment. Do not change defaults to make tests pass. Document all supported configuration keys and example values.
+Validate configuration centrally. The [environment template](../.env.example) defines the Fluxer connection settings, bot token and channel IDs. The [market configuration example](../config.market.example.yaml) defines non-secret settings for source coverage and freshness, Daily, ranking, Chase, price alerts, Warmup and retention. Keep credentials in the environment. The [installation guide](INSTALLATION.md) covers configuration validation and diagnostics.
 
 Operational requirements: single application container with persistent volume; healthcheck; graceful shutdown; robust restarts; bounded concurrency/retries; structured logs with component/source/league/item/message context without secrets; diagnostics for version, config validation, coverage/freshness, league phase, DB/storage usage, delivery/retention/watchlist status. Preserve existing CLI conventions when practical; exact diagnostic command names are not mandated. Health should distinguish process/database failure from degraded external sources so a transient API outage does not create a restart loop. Provide Docker/Compose and setup instructions for bot token, permissions and channels. No automatic external notifications for operational failures beyond specified Daily notices.
 

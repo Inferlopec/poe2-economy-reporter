@@ -1,0 +1,10 @@
+# Optional local source-build overlay. The default compose.yaml pulls the published image.
+name: poe2-economy-reporter-dev
+services:
+  reporter:
+    image: poe2-economy-reporter:source
+    build:
+      context: .
+      args:
+        VERSION: 0.4.0-rc.1
+    pull_policy: build

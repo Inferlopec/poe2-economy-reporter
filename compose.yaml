@@ -1,7 +1,8 @@
 name: poe2-economy-reporter-fluxer
 services:
   reporter:
-    build: .
+    image: ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.1
+    platform: linux/amd64
     restart: unless-stopped
     environment:
       FLUXER_API_URL: ${FLUXER_API_URL:-}
@@ -16,6 +17,7 @@ services:
       DATA_DIR: /app/data
     volumes:
       - reporter-fluxer-data:/app/data
+      # Optional: create config.market.yaml and uncomment this read-only mount.
       # - ./config.market.yaml:/app/config.market.yaml:ro
     healthcheck:
       test: ["CMD", "node", "dist/cli.js", "market-status", "--health"]

@@ -1,13 +1,11 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: M1–M6 complete, M7 implemented with live launch calibration pending, M9 complete, M10 planned, M8 deferred.
+Status: M1–M6 complete, M7 implemented with post-deployment verification and calibration, M9 complete, M10 in progress for 0.4.0-rc.1, M8 deferred.
 Scope authority: [specification](SPECIFICATION.md). Repository rules: [AGENTS.md](../AGENTS.md).
 
 ## Delivery strategy
 
-M10 is the next planned 0.4.0 milestone. Inspect and reuse suitable existing code before changing it. Do not treat this roadmap as authorization to start a milestone; each step requires the user's instruction. Keep the project buildable and report results before proceeding.
-
-The planned 0.4.0 release requires M1–M7, M9 and M10. A required production behavior that depends on an unverified external contract remains blocked until validation. Unit tests or mocks cannot substitute for physical-storage or installed-server integration tests. Do not tag or publish a release without explicit approval.
+The 0.4.0 release requires M1–M7, M9 and M10, with the live alert follow-up below scheduled after release and server installation. Installed-server compatibility and physical attachment reclamation for hourly PNG replacement require live evidence. Tagging and publication require explicit approval.
 
 | ID | Milestone | Main dependency | Status |
 |---|---|---|---|
@@ -17,10 +15,10 @@ The planned 0.4.0 release requires M1–M7, M9 and M10. A required production be
 | M4 | Daily Reports | M2, M3 | Complete |
 | M5 | Market Commands | M2, M3 | Complete |
 | M6 | Chase Items | M5, M3 | Complete |
-| M7 | Market Alerts | M2, M3, M6 | Implemented, live calibration pending |
+| M7 | Market Alerts | M2, M3, M6 | Implemented, live follow-up after deployment |
 | M8 | [Mechanic Activity](#m8--mechanic-activity) | M1, M2, M7 | Deferred beyond 0.4.0 |
 | M9 | Lifecycle & Retention | M4–M7 | Complete |
-| M10 | Release | M1–M7, M9 | Planned |
+| M10 | Release | M1–M7, M9 | 0.4.0-rc.1 prepared locally; publication and GHCR install pending |
 
 Dependencies indicate functional prerequisites, not permission to delay safety-critical behavior. Design idempotency, timestamps, league isolation, configuration validation and message ownership into the first relevant milestone; M9 hardens and integrates their lifecycle behavior rather than introducing them for the first time.
 
@@ -35,7 +33,7 @@ See the [changelog](../CHANGELOG.md) for user-visible changes.
 
 Confirmed currency-rate and item-price alerts, Warmup in Daily and Alerts, and durable quota, cooldown, and delivery state are implemented. The [M7 verification record](verification/2026-12-01-market-alerts.md) covers automated acceptance.
 
-**Open calibration gate:** during the next observed league launch, review the item signals that pass eligibility and confirmation on the first day after Launch. Review the threshold sensitivity and Boss Fragment shortlist on real observations before changing defaults.
+After release and server installation, verify live alert publication. At the next observed league launch, review the item signals that pass eligibility and confirmation on the first day after Launch. Review threshold sensitivity and the Boss Fragment shortlist on real observations before changing defaults.
 
 ## M9 — Lifecycle & Retention
 
@@ -49,6 +47,8 @@ The installed storage probe confirmed reclamation for 100 ordinary Chase PNG rep
 
 **Goal:** complete, deployable Fluxer-only 0.4.0 with evidence of correctness and documented limitations.
 
+Local RC acceptance and outstanding checks are recorded in the [0.4.0-rc.1 readiness report](verification/2026-12-01-release-candidate.md). See the [installation guide](INSTALLATION.md) for deployment from the published image.
+
 ### Work
 
 - Run full regression suite, type checking, build, lint if configured, dependency/security review and Docker/Compose build/smoke tests. Use isolated temporary data and test channels, not production volumes.
@@ -56,6 +56,7 @@ The installed storage probe confirmed reclamation for 100 ordinary Chase PNG rep
 - Verify clean install, configuration validation, healthcheck, graceful shutdown, persistence, restart recovery, partial-source degradation, Fluxer outage and league-change scenario. Test Daily, Market, Chase and price alerts.
 - Update README, configuration example and env template, CLI docs, CHANGELOG, setup/permissions/channel instructions, storage sizing, API contract notes, operational limitations and troubleshooting.
 - Produce release-readiness report with tests actually executed, live-server evidence, unresolved assumptions, calibration recommendations and any blockers. Document deployment with a dedicated volume.
+- Prepare `0.4.0-rc.1` with a version-specific GHCR image tag and GitHub Pre-release. Keep GHCR `latest` and GitHub's latest release on the stable channel. Repeat the clean installation from GHCR after approved publication.
 
 ### Tests and acceptance
 

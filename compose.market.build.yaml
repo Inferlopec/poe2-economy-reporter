@@ -1,0 +1,10 @@
+# Optional local source-build overlay for the standalone collector.
+name: poe2-market-data-dev
+services:
+  market:
+    image: poe2-economy-reporter:source
+    build:
+      context: .
+      args:
+        VERSION: 0.4.0-rc.1
+    pull_policy: build

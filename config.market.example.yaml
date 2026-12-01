@@ -62,7 +62,7 @@ retention:
 
 alerts:
   enabled: true
-  daily_budgets: {currency_rate: 3, item_price: 5, mechanic_activity: 2}
+  daily_budgets: {currency_rate: 3, item_price: 5}
   boss_fragments_limit: 5
   colors: {rise: "#22C55E", fall: "#EF4444", info: "#64748B"}
   groups:

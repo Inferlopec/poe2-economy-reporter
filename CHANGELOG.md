@@ -1,19 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-rc.1
 
-- Clean up expired Daily, Alert, and Market messages and completed Market commands. After a verified trade league change, clear the old market data and reconcile stale Fluxer posts and the Chase index.
-- Publish confirmed six-hour currency-rate and item-price alerts in Fluxer with persistent cooldowns, local-day quotas, and optional Chase card links. Daily and Alerts use the persisted league selection time for Warmup.
-- Add a shared Chase watchlist with variant-aware commands, persistent price cards, and a pinned index. Cards display charts as ordinary PNG attachments, remove superseded charts, and keep the last chart during source outages.
-- Add Market commands for core rates, variant-aware item lookup, fresh price rankings, eligible 24h movers and price history with gap-aware PNG charts.
-- Publish a scheduled Daily market report in Fluxer with six exchange rates, ranked price movements, active boss fragments and source health, with persistent per-message delivery and same-day catch-up.
-- Add a Fluxer bot with `!poe help`, Rich Embeds, PNG replacement and a durable message delivery journal. Hourly collection continues during Fluxer outages.
-- Replace the previous transport and deployment configuration with a dedicated Fluxer Compose project and SQLite volume.
-
-- Add M2 market analytics with timestamped Div and Ex conversions, native core rate changes, gap-aware history, configurable Daily rankings, and league Warmup diagnostics.
-
-- Add the M1 market-data collector with automatic trade league selection, hourly public poe.ninja collection, six core rates, and a dedicated SQLite database for the current league.
-- Add configuration for verified UTC league starts and future public category types, plus coverage and source diagnostics.
+- Replace the Gryt/webhook deployment with one Fluxer bot using REST and Gateway, a persistent SQLite database, and hourly market collection. Hourly collection continues during Fluxer outages.
+- Publish a scheduled Daily market report with six exchange rates, ranked price movements, active boss fragments and source health, using persistent per-message delivery and same-day catch-up.
+- Add `!poe` Market commands for core rates, variant-aware item lookup, fresh price rankings, eligible 24-hour movers, history, and gap-aware PNG charts.
+- Add a shared variant-aware Chase watchlist with persistent price cards, a pinned index, chart replacement, and outage handling.
+- Publish confirmed six-hour currency-rate and item-price alerts with persistent cooldowns, local-day quotas, optional Chase links, and persisted league-selection Warmup.
+- Clean up expired Daily, Alert, and Market messages and completed Market commands. After a verified trade league change, clear old market data and reconcile stale Fluxer posts and the Chase index.
+- Provide Docker Compose deployment for the pinned Linux/amd64 GHCR image, with persistent SQLite storage, a health check, and separate source-build overlays. [Installation guide for 0.4.0-rc.1](https://github.com/Inferlopec/poe2-economy-reporter/blob/v0.4.0-rc.1/docs/INSTALLATION.md)
+- Do not migrate Gryt identities, prior configuration, or existing application state. Configure the Fluxer bot and channels afresh.
+- Add market analytics with timestamped Div and Ex conversions, native core-rate changes, gap-aware history, configurable Daily rankings, and league Warmup diagnostics; add automatic trade-league selection, hourly poe.ninja collection, six core rates, and source/coverage diagnostics.
+- Review market-alert selection and league-launch behavior against live observations after deployment. [M7 calibration follow-up](https://github.com/Inferlopec/poe2-economy-reporter/blob/v0.4.0-rc.1/docs/ROADMAP.md#m7--market-alerts)
 
 ## 0.3.2
 

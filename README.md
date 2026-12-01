@@ -4,7 +4,7 @@ PoE2 Economy Reporter is a self-hosted TypeScript service that collects hourly P
 
 ## Current implementation
 
-The current checkout includes the standalone market collector, shared analytics, Daily reports, Market commands, the Chase watchlist, price alerts, and message cleanup. See the [roadmap](docs/ROADMAP.md) for launch calibration and the Fluxer attachment storage gate.
+The current checkout includes the standalone market collector, shared analytics, Daily reports, Market commands, the Chase watchlist, price alerts, and message cleanup. See the [roadmap](docs/ROADMAP.md) for remaining launch calibration work.
 
 | Channel | Current use |
 | --- | --- |
@@ -13,21 +13,9 @@ The current checkout includes the standalone market collector, shared analytics,
 | `#chase_items` | Persistent cards and one pinned watchlist index |
 | `#alerts` | Confirmed six-hour currency-rate and item-price moves |
 
-## Fluxer deployment
+## Installation and operation
 
-1. Create a bot and allow `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, and `READ_MESSAGE_HISTORY` in the enabled channels. Market and Chase chart uploads need `ATTACH_FILES`. Chase needs `PIN_MESSAGES` and Market command cleanup needs `MANAGE_MESSAGES` in the Market channel.
-2. Copy [.env.example](.env.example) to `.env`. Set the public API URL from your instance's `/.well-known/fluxer`, the bot token, community ID, Market channel ID, and Daily channel ID. Set `FLUXER_CHASE_CHANNEL_ID` for Chase and `FLUXER_ALERTS_CHANNEL_ID` for price alerts. Use text channels in the same community.
-3. Start the service:
-
-   ```sh
-   docker compose up -d --build
-   docker compose logs -f reporter
-   docker compose exec reporter node dist/cli.js market-status
-   ```
-
-`FLUXER_NONCE_VERIFIED_VERSION` is optional. Leave it empty unless same-nonce deduplication has been verified for the exact installed Fluxer build. The [Fluxer integration guide](docs/integrations/FLUXER.md) describes the contract and verification procedure.
-
-For local development with Node.js 24, run `npm ci`, `npm run build`, then `node --env-file=.env dist/cli.js check` and `node --env-file=.env dist/cli.js start`.
+Follow the [installation guide](docs/INSTALLATION.md) for the image-based Docker Compose setup, least-privilege Fluxer permissions, configuration preflight, upgrades, health checks, diagnostics, and recovery. The default Compose file uses the pinned `0.4.0-rc.1` Linux/amd64 image. A separate overlay is available for source builds and development.
 
 ## Daily report
 
@@ -67,11 +55,13 @@ The reporter checks bot-owned messages hourly. By default, Daily reports and Ale
 The collector can run separately with its own SQLite volume:
 
 ```sh
-docker compose -f compose.market.yaml up -d --build
+docker compose -f compose.market.yaml up -d
 docker compose -f compose.market.yaml exec market node dist/cli.js market-status
 ```
 
-Locally, use `npm run build` and `node dist/cli.js collect`; add `--once` for one pass. `market-status` reports the league, Warmup phase, coverage, source health, delivery and cleanup state, Chase, SQLite allocation, WAL size, and the attachment storage gate. `market-status --health` checks the database for the container healthcheck. See the [poe.ninja contract](docs/integrations/POE_NINJA.md) for coverage and source limitations.
+The published image is the default. To build from source, use `-f compose.market.yaml -f compose.market.build.yaml`.
+
+Locally, use `npm run build` and `node dist/cli.js collect`; add `--once` for one pass. `market-status` reports the league, Warmup phase, coverage, source health, delivery and cleanup state, Chase, SQLite allocation, WAL size, and attachment diagnostics. `market-status --health` checks the database for the container healthcheck. See the [poe.ninja contract](docs/integrations/POE_NINJA.md) for coverage and source limitations.
 
 ## Project documentation
 
