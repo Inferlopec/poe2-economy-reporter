@@ -48,7 +48,7 @@ The bot evaluates fresh snapshots after hourly collection. A qualifying six-hour
 
 ## Lifecycle and cleanup
 
-The reporter checks bot-owned messages hourly. By default, Daily reports and Alerts expire after 72 hours and Market responses after 24 hours. Active Chase cards and the pinned index have no expiry. The bot removes recognized Market commands after it confirms every part of the reply. Configure the message lifetimes and cleanup interval in [config.market.example.yaml](config.market.example.yaml). See the [lifecycle behavior](docs/SPECIFICATION.md#3-persistence-and-league-lifecycle) and [cleanup decisions](docs/decisions/LIFECYCLE.md).
+The reporter checks bot-owned messages hourly. By default, Daily reports and Alerts expire after 72 hours and Market responses after 24 hours. Active Chase cards and the pinned index have no expiry. The bot removes Market commands after it confirms every part of the reply, including error replies. Configure the message lifetimes and cleanup interval in [config.market.example.yaml](config.market.example.yaml). See the [command cleanup rules](docs/SPECIFICATION.md#10-fluxer-integration-and-message-retention) and [lifecycle decisions](docs/decisions/LIFECYCLE.md).
 
 ## Standalone collector
 

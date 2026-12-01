@@ -49,7 +49,7 @@ export class FluxerGateway {
         const result = await this.connect(url, version, signal);
         reason = result.reason;
         if (result.ready) disconnectedAt = Date.now();
-        if ([1000, 1001, 4007, 4009].includes(result.code)) this.session = null;
+        if ([1000, 1001, 4007].includes(result.code)) this.session = null;
         if (fatalCodes.has(result.code)) return this.options.log({component: "fluxer_gateway",
           status: "degraded", reason, recovery: "check configuration and restart"});
         if (result.code === 4008) minimumDelay = 60_000;
@@ -91,8 +91,9 @@ export class FluxerGateway {
     let finished = false;
     let hello = false;
     let ready = false;
-    let awaitingAck = false;
     let heartbeatTimer: NodeJS.Timeout | undefined;
+    let ackTimer: NodeJS.Timeout | undefined;
+    let heartbeatInterval = 0;
     const helloTimer = setTimeout(() => finish("hello_timeout"), 10_000);
     const readyTimer = setTimeout(() => finish("authentication_timeout"), 60_000);
 
@@ -101,7 +102,8 @@ export class FluxerGateway {
       finished = true;
       clearTimeout(helloTimer);
       clearTimeout(readyTimer);
-      clearInterval(heartbeatTimer);
+      clearTimeout(heartbeatTimer);
+      clearTimeout(ackTimer);
       queue.length = 0;
       signal.removeEventListener("abort", abort);
       socket.removeEventListener("message", receive);
@@ -118,10 +120,23 @@ export class FluxerGateway {
       try { socket.send(JSON.stringify({op, d})); }
       catch { finish("socket_send_failed"); }
     };
-    const heartbeat = (requested = false) => {
-      if (awaitingAck && !requested) return finish("heartbeat_ack_timeout");
-      awaitingAck = true;
+    const scheduleHeartbeat = () => {
+      if (finished) return;
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = setTimeout(() => {
+        if (finished) return;
+        if (ackTimer === undefined) heartbeat();
+        else scheduleHeartbeat();
+      }, heartbeatInterval);
+    };
+    const heartbeat = () => {
+      if (ackTimer === undefined) {
+        ackTimer = setTimeout(() => finish("heartbeat_ack_timeout"), 15_000);
+      }
       send(1, this.session?.seq ?? null);
+      // A server-requested heartbeat is sent immediately and starts a fresh cadence,
+      // but never extends the deadline for the first unacknowledged heartbeat.
+      scheduleHeartbeat();
     };
     const onReady = (bot: string, resumed: boolean) => {
       ready = true;
@@ -172,15 +187,17 @@ export class FluxerGateway {
           return finish("invalid_hello");
         hello = true;
         clearTimeout(helloTimer);
-        heartbeatTimer = setInterval(heartbeat, interval);
+        heartbeatInterval = interval;
         const {token, guild} = this.options;
         if (this.session) send(6, {token, session_id: this.session.id, seq: this.session.seq});
         else send(2, {token, properties: {os: process.platform, browser: "poe2-economy-reporter",
           device: "poe2-economy-reporter"}, initial_guild_id: guild});
+        scheduleHeartbeat();
       } else if (payload.op === 11) {
-        awaitingAck = false;
+        clearTimeout(ackTimer);
+        ackTimer = undefined;
       } else if (payload.op === 1 && hello) {
-        heartbeat(true);
+        heartbeat();
       } else if (payload.op === 7) {
         finish("reconnect_requested");
       } else if (payload.op === 9) {

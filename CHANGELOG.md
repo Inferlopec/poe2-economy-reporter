@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix premature Fluxer Gateway reconnects when an ACK for a server-requested heartbeat arrives after the next scheduled heartbeat tick. Attempt to resume after a server heartbeat timeout.
+- Remove unknown or malformed `!poe` commands in Market after the bot's full error response is confirmed.
+
 ## 0.4.0-rc.1
 
 - Replace the Gryt/webhook deployment with one Fluxer bot using REST and Gateway, a persistent SQLite database, and hourly market collection. Hourly collection continues during Fluxer outages.

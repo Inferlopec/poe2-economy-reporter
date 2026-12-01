@@ -254,7 +254,7 @@ Handle API rate limits centrally, including route-specific headers and retry-aft
 
 Retention: Daily 3 days, Alerts 3 days, Market bot responses 24h, Chase active cards/index unlimited. All configurable. Check hourly and delete only known bot-owned messages past expiry. Preserve unrelated bot and channel content. Protect active cards and pinned index; removed/old-league Chase entries are explicit lifecycle deletions, not TTL. Treat confirmed absence as already gone and retry transient failures without losing journal state. No retention-induced deletion of SQLite price history. At league change remove previous Daily/Alerts and Chase cards as specified above.
 
-Delete a recognized user-authored `!poe` command in `#market` after Fluxer confirms delivery of its complete response. Preserve the command if delivery failed or remains ambiguous. Scope `MANAGE_MESSAGES` to `#market` for this operation. Preserve other user messages.
+Delete a user-authored command with the exact `!poe` prefix in `#market` after Fluxer confirms delivery of its complete response. This includes error responses for unknown commands, unknown subcommands and invalid arguments. Preserve the command if delivery failed or remains ambiguous. Scope `MANAGE_MESSAGES` to `#market` for this operation. Preserve other user messages, including prose that mentions `!poe` in the middle and messages with a different prefix.
 
 ### Attachment storage release gate
 

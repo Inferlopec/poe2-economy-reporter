@@ -41,7 +41,7 @@ Grant the bot only the channel permissions it needs:
 | `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, `READ_MESSAGE_HISTORY` | Every configured channel | Commands, embeds, and bounded reconciliation of bot messages |
 | `ATTACH_FILES` | Market and Chase | Upload chart images |
 | `PIN_MESSAGES` | Chase | Maintain the shared watchlist index |
-| `MANAGE_MESSAGES` | Market only | Remove recognized user-authored `!poe` commands after a complete response |
+| `MANAGE_MESSAGES` | Market only | Remove user-authored commands after a [confirmed Market response](SPECIFICATION.md#10-fluxer-integration-and-message-retention) |
 
 The bot edits and deletes its own messages; do not grant `ADMINISTRATOR`. If Daily is enabled, `FLUXER_DAILY_CHANNEL_ID` is required. The Market channel is always required. Set `FLUXER_CHASE_CHANNEL_ID` to enable Chase, and set `FLUXER_ALERTS_CHANNEL_ID` to publish alerts. All configured channels must be text channels in the configured community. See the [Fluxer integration guide](integrations/FLUXER.md) for message recovery, server-version checks, and delivery limits.
 

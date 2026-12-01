@@ -4,6 +4,10 @@
 
 Recheck version-specific behavior after server upgrades. See the dated [REST, Gateway, Daily and Market](../verification/2026-11-30-fluxer.md) and [Chase](../verification/2026-12-01-chase.md) records for the verified installation.
 
+## Gateway heartbeat and recovery
+
+The Reporter takes the heartbeat interval from Hello and answers server heartbeat requests immediately. It allows up to 15 seconds for an ACK from the first outstanding heartbeat, independently of the periodic send schedule. If the deadline expires, it logs `heartbeat_ack_timeout`, closes with `4000`, and tries to resume from the last processed sequence. A server close with `4009` appears as `close_4009` and also allows a Resume attempt while the session is eligible. `resumed` confirms that the Gateway session recovered. Command reply delivery is tracked in the delivery journal. [Fluxer Gateway protocol](https://docs.fluxer.com/gateway/overview/#heartbeats) · [Fluxer close codes](https://docs.fluxer.com/gateway/opcodes-and-close-codes/#close-codes)
+
 ## Delivery and permissions
 
 - The bot uses `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, `ATTACH_FILES` and `READ_MESSAGE_HISTORY`. Add `PIN_MESSAGES` where pinning is needed. The author can edit and delete its own messages. [Fluxer permissions](https://docs.fluxer.com/http-api/permissions/) · [Message routes](https://docs.fluxer.com/http-api/messages/)

@@ -28,11 +28,6 @@ function commandRequest(
   return parsed ? { ...parsed, id: message.id, user: author.id } : null;
 }
 
-function recognizedCommand(command: string, args: string): boolean {
-  if (["", "help", "rates", "price", "history", "top", "movers", "select"].includes(command)) return true;
-  return command === "chase" && ["add", "remove", "list"].includes(args.split(" ")[0]?.toLowerCase() ?? "");
-}
-
 function commandDigest(command: string, args: string): string {
   return createHash("sha256").update(JSON.stringify([command, args])).digest("hex");
 }
@@ -191,8 +186,9 @@ export async function runFluxer(
       if (!Number.isFinite(timestamp) || timestamp > now + 60_000 || timestamp + responseLifetime <= now) return;
       const key = `${help ? "help" : "market"}/${config.channel}/${id}`;
       const cleanupStore = options.commandCleanup;
-      const cleanupEligible = Boolean(cleanupStore && recognizedCommand(command, args));
-      const previousPlan = cleanupEligible ? cleanupStore!.get(rest.apiURL, bot, config.channel, key) : null;
+      // commandRequest has already admitted this exact, scoped !poe message. Cleanup
+      // follows any generated response, including unknown-command and invalid-action help.
+      const previousPlan = cleanupStore?.get(rest.apiURL, bot, config.channel, key) ?? null;
       if (previousPlan) {
         const firstReceipt = owned.get(key);
         if (help && firstReceipt?.state === "sent" && firstReceipt.message) options.onHelp?.(id, firstReceipt.message);
@@ -211,7 +207,7 @@ export async function runFluxer(
         }
         const responses = options.market?.run(command, args, { user, channel: config.channel, now }) ?? [marketHelp];
         const generation = options.leagueGeneration?.() ?? null;
-        if (cleanupEligible && responses.length <= 20) cleanupStore!.reserve({instance: rest.apiURL, bot,
+        if (cleanupStore && responses.length <= 20) cleanupStore.reserve({instance: rest.apiURL, bot,
           guild: config.guild, channel: config.channel, baseKey: key, requestId: id, authorId: user,
           commandDigest: commandDigest(command, args),
           intendedParts: responses.length, createdAt: now, expiresAt: timestamp + responseLifetime});

@@ -490,10 +490,19 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
   const marketSettings = marketConfig();
   seedMarketCommandExample(store, Date.now());
   const market = new MarketCommands(new MarketAnalytics(store, marketSettings),
-    { ...marketSettings.daily, analytics: marketSettings.analytics });
+    { ...marketSettings.daily, analytics: marketSettings.analytics }, {
+      add() { assert.fail("unexpected Chase add"); },
+      remove() { assert.fail("unexpected Chase remove"); },
+      list() { assert.fail("unexpected Chase list"); },
+      trackedKeys() { assert.fail("unexpected Chase lookup"); },
+    });
   let postCount = 0;
   const deletedRequests: string[] = [];
   const results: string[] = [];
+  const commandContents = new Map([
+    ["106", "!poe help"], ["107", "!poe price Affordable Rune"], ["110", "!poe madeup"],
+    ["112", "!poe rates"], ["113", "!poe chase nonsense"], ["118", "!poe price"],
+  ]);
   const rest = new FluxerRest(api, token, {fetch: async (url, init) => {
     const path = new URL(String(url)).pathname;
     if (path.endsWith("/gateway/bot"))
@@ -506,8 +515,8 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
       return response({user: {id: bot}, roles: []});
     if (init?.method === "GET" && path.startsWith(`/api/v1/channels/${channel}/messages/`)) {
       const id = path.split("/").at(-1)!;
-      const content = id === "112" ? "!poe rates"
-        : id === "106" ? "!poe help" : "!poe price Affordable Rune";
+      const content = commandContents.get(id);
+      assert.ok(content, `unexpected command lookup for ${id}`);
       return response({id, channel_id: channel, type: 0, author: {id: owner}, content});
     }
     if (init?.method === "DELETE" && path.startsWith(`/api/v1/channels/${channel}/messages/`)) {
@@ -533,8 +542,16 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
       assert.match(payload.content, /Unknown Market command/);
       return response(sentWire(payload, "109"));
     }
-    assert.match(payload.embeds[0].description, /!poe help/);
-    return response(sentWire(payload, "113"));
+    if (postCount === 4) {
+      assert.match(payload.embeds[0].description, /!poe help/);
+      return response(sentWire(payload, "115"));
+    }
+    if (postCount === 5) {
+      assert.match(payload.content, /Usage:.*!poe chase add/);
+      return response(sentWire(payload, "119"));
+    }
+    assert.match(payload.content, /Usage:.*!poe price/);
+    return response(sentWire(payload, "120"));
   }});
   const originalSocket = globalThis.WebSocket;
   let socket: MockSocket | undefined;
@@ -563,11 +580,15 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
     socket.dispatch(8, "MESSAGE_CREATE", unknown);
     socket.dispatch(9, "MESSAGE_CREATE", {...unknown, channel_id: "109", id: "111"});
     socket.dispatch(10, "MESSAGE_CREATE", {...message, id: "112", content: "!poe"});
+    socket.dispatch(11, "MESSAGE_CREATE", {...message, id: "113", content: "!poe chase nonsense"});
+    socket.dispatch(12, "MESSAGE_CREATE", {...message, id: "116", content: "ordinary text"});
+    socket.dispatch(13, "MESSAGE_CREATE", {...message, id: "117", content: "!poetry help"});
+    socket.dispatch(14, "MESSAGE_CREATE", {...message, id: "118", content: "!poe price"});
     await turn();
-    assert.equal(postCount, 4);
+    assert.equal(postCount, 6);
     assert.deepEqual(results, [remoteId, remoteId]);
-    assert.deepEqual(deletedRequests, ["106", "107"]);
-    assert.deepEqual(store.commandCleanup.status(), {inFlight: 0, complete: 0, deleted: 2, skipped: 1});
+    assert.deepEqual(store.commandCleanup.status(), {inFlight: 0, complete: 0, deleted: 5, skipped: 1});
+    assert.deepEqual(deletedRequests, ["106", "107", "110", "113", "118"]);
     const receipt = store.delivery.get(api, bot, `market/${channel}/107`);
     assert.equal(receipt?.message, "108");
     assert.equal(receipt?.channel, channel);
