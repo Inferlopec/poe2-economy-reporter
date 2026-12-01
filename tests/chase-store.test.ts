@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { removeAlertTables } from "./fixtures/market-schema.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,7 +73,7 @@ test("Chase projections rotate, retire fairly, clear payloads on removal, and re
   } finally { store.close(); }
 });
 
-test("schema v3 is read-only compatible and upgrades transactionally to Chase schema v4", async () => {
+test("schema v3 is read-only compatible and upgrades transactionally with Chase", async () => {
   const dir = await mkdtemp(join(tmpdir(), "chase-schema-"));
   const path = join(dir, "market.sqlite");
   try {
@@ -83,6 +84,7 @@ test("schema v3 is read-only compatible and upgrades transactionally to Chase sc
     });
     store.close();
     const previous = new DatabaseSync(path);
+    removeAlertTables(previous);
     previous.exec(`DROP INDEX chase_active_slot; DROP INDEX chase_retired_order;
       DROP TABLE chase_cleanup_cursor; DROP TABLE chase_projections; DROP TABLE chase_entries;
       PRAGMA user_version = 3;`);
@@ -93,12 +95,12 @@ test("schema v3 is read-only compatible and upgrades transactionally to Chase sc
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 4);
+      assert.equal(store.status().schemaVersion, 5);
       assert.equal(store.delivery.get(destination.instance, destination.bot, "help/1/1")?.state, "pending");
       assert.deepEqual(store.chase.list(), []);
     } finally { store.close(); }
     const db = new DatabaseSync(path, { readOnly: true });
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 4);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 5);
     assert.ok(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'chase_projections'").get());
     db.close();
   } finally { await rm(dir, { recursive: true, force: true }); }

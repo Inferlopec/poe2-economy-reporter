@@ -1,10 +1,11 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { AlertRunner } from "../alerts/runner.js";
 import { ChaseService } from "../chase/service.js";
 import { HOUR } from "../model.js";
 import { runFluxer } from "../fluxer/bot.js";
-import { chaseChannel, dailyChannel, fluxerConfig, object } from "../fluxer/config.js";
+import { alertsChannel, chaseChannel, dailyChannel, fluxerConfig, object } from "../fluxer/config.js";
 import { OwnedMessages } from "../fluxer/delivery.js";
 import { FluxerError, FluxerRest } from "../fluxer/rest.js";
 import { DailyRunner } from "../daily/runner.js";
@@ -58,6 +59,7 @@ export async function marketCommand(
   const config = await loadMarketConfig();
   const channel = fluxer && config.daily.enabled ? dailyChannel() : null;
   const chaseDestination = fluxer ? chaseChannel() : null;
+  const alertsDestination = fluxer && config.alerts.enabled ? alertsChannel() : null;
   // A full-league synchronous reset can block the writer's lock heartbeat.
   const release = await lock(dir, 5 * 60_000);
   const controller = new AbortController();
@@ -93,11 +95,27 @@ export async function marketCommand(
           async signal => new OwnedMessages(store.delivery, rest, await rest.botId(signal), fluxer.guild, channel,
             fluxer.nonceVersion ?? null), log)
         : null;
+      const alerts = fluxer && rest && alertsDestination
+        ? new AlertRunner(store, analytics, config, {instance: fluxer.apiURL, guild: fluxer.guild, channel: alertsDestination},
+          async signal => {
+            const [bot, {data}] = await Promise.all([
+              rest.botId(signal), rest.request("GET", `/channels/${alertsDestination}`, signal, {channel: alertsDestination}),
+            ]);
+            const channel = object(data);
+            if (channel.id !== alertsDestination || channel.guild_id !== fluxer.guild || channel.type !== 0)
+              throw new FluxerError(null, "invalid_alerts_destination");
+            return new OwnedMessages(store.delivery, rest, bot, fluxer.guild, alertsDestination);
+          }, log, chase?.verifiedCardLink.bind(chase))
+        : undefined;
       await runServices(controller, () => collectHours(collector, args[0] === "--once", controller.signal,
-        hour => chase?.collected(hour)),
+        hour => {
+          chase?.collected(hour);
+          alerts?.collected(hour);
+        }),
         fluxer && rest ? () => runFluxer(fluxer, store.delivery, log, controller.signal, rest, { market }) : undefined,
         daily ? () => daily.run(controller.signal) : undefined,
-        chase ? () => chase.run(controller.signal) : undefined);
+        chase ? () => chase.run(controller.signal) : undefined,
+        alerts ? () => alerts.run(controller.signal) : undefined);
     } finally {
       store.close();
     }

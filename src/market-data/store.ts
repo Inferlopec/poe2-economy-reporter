@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { StatementSync } from "node:sqlite";
+import { alertSchema, AlertStore } from "../alerts/store.js";
 import { chaseSchema, ChaseStore } from "../chase/store.js";
 import { dailySchema, DailyStore } from "../daily/store.js";
 import { deliverySchema, DeliveryJournal } from "../fluxer/journal.js";
@@ -11,7 +12,7 @@ import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
-const schemaVersion = 4;
+const schemaVersion = 5;
 const schema = `
   CREATE TABLE current_league (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -145,6 +146,7 @@ export class MarketStore {
   readonly delivery: DeliveryJournal;
   readonly daily: DailyStore;
   readonly chase: ChaseStore;
+  readonly alerts: AlertStore;
   private readonly installedSchema: number;
   private readonly putPoll: StatementSync;
   private readonly putItem: StatementSync;
@@ -165,22 +167,25 @@ export class MarketStore {
             const tables = this.db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'`).get();
             if (tables) throw Error("Unversioned database already contains tables");
             this.db.exec(schema);
-          } else if (installed !== 1 && installed !== 2 && installed !== 3) {
+          } else if (installed !== 1 && installed !== 2 && installed !== 3 && installed !== 4) {
             throw Error("Unsupported market database schema version");
           }
           if (installed < 2) this.db.exec(deliverySchema);
           if (installed < 3) this.db.exec(dailySchema);
-          this.db.exec(chaseSchema);
+          if (installed < 4) this.db.exec(chaseSchema);
+          this.db.exec(alertSchema);
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
       }
       const installed = version();
-      if (installed !== schemaVersion && !(readOnly && (installed === 1 || installed === 2 || installed === 3)))
+      if (installed !== schemaVersion && !(readOnly &&
+          (installed === 1 || installed === 2 || installed === 3 || installed === 4)))
         throw Error("Unsupported market database schema version");
       this.installedSchema = installed;
       this.delivery = new DeliveryJournal(this.db);
       this.daily = new DailyStore(this.db);
       this.chase = new ChaseStore(this.db);
+      this.alerts = new AlertStore(this.db);
       if (!readOnly) {
         this.db.exec(`PRAGMA journal_mode = WAL;
           PRAGMA synchronous = FULL;
@@ -272,6 +277,7 @@ export class MarketStore {
         // Keep ownership and the scheduled day, but never send a pending old-league report after rollover.
         if (current) this.daily.clearPayload();
         this.chase.reset();
+        this.alerts.reset();
         this.db.exec(`
           DELETE FROM observations;
           DELETE FROM sample_rates;
@@ -427,6 +433,7 @@ export class MarketStore {
         SELECT max(hour) AS hour FROM samples WHERE endpoint = 'Currency' AND family = 'exchange'
       `).get()?.hour ?? null,
       daily: this.installedSchema >= 3 ? this.daily.status() : null,
+      alerts: this.installedSchema >= 5 ? this.alerts.status() : null,
     }), false);
   }
 

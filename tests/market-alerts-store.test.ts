@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { AlertStore, alertSchema } from "../dist/alerts/store.js";
+import { deliverySchema, DeliveryJournal } from "../dist/fluxer/journal.js";
+
+const target = {instance: "https://fluxer.example/api", bot: "100", guild: "101", channel: "102"};
+const day = "2026-12-01";
+const signal = (key = "currency/divine", direction = 1, observedAt = 10) => ({key, direction, observedAt});
+
+async function fixture(work) {
+  const dir = await mkdtemp(join(tmpdir(), "market-alerts-"));
+  const path = join(dir, "alerts.sqlite");
+  try { await work(path); } finally { await rm(dir, {recursive: true, force: true}); }
+}
+
+function open(path = ":memory:", initialize = true) {
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA foreign_keys = ON");
+  if (initialize) db.exec(`CREATE TABLE current_league (singleton INTEGER PRIMARY KEY, id TEXT NOT NULL, generation INTEGER NOT NULL);
+    INSERT INTO current_league VALUES (1, 'league', 1); ${deliverySchema} ${alertSchema}`);
+  return {db, store: new AlertStore(db), journal: new DeliveryJournal(db)};
+}
+
+function confirm(store, key = "currency/divine", firstHour = 10, phase = "Established") {
+  store.evaluate(1, firstHour, phase, [signal(key, 1, firstHour * 100)]);
+  return store.evaluate(1, firstHour + 1, phase, [signal(key, 1, (firstHour + 1) * 100)]);
+}
+
+function reserve(store, hour = 11, type = "currency_rate", keys = ["currency/divine"], now = 1000, limit = 3) {
+  return store.reserve({generation: 1, hour, type, day, now, eligibleUntil: now + 60_000, limit, target,
+    signals: keys.map(key => ({key, cooldownMs: 6 * 60 * 60_000}))});
+}
+
+function journalAttempt(journal, key, now, state = "unknown") {
+  journal.reserve(target.instance, target.bot, {key, guild: target.guild, channel: target.channel,
+    digest: "digest", nonce: `nonce-${key}`, eligibleUntil: now + 60_000, requestedAt: now});
+  journal.claim(target.instance, target.bot, key, now, null);
+  if (state === "sent") journal.sent(target.instance, target.bot, key, `message-${key}`, now + 100);
+}
+
+test("confirmation requires the previous hourly tick, same phase and direction, and a newer observation", () => {
+  const {db, store} = open();
+  try {
+    assert.deepEqual(store.evaluate(1, 10, "Launch", [signal("a", 1, 100)]), []);
+    assert.equal(store.evaluate(1, 10, "Launch", [signal("a", 1, 101)]), null);
+    assert.deepEqual(store.evaluate(1, 11, "Launch", [signal("a", 1, 100)]), []);
+    assert.deepEqual(store.evaluate(1, 12, "Launch", [signal("a", 1, 102)]), []);
+    assert.deepEqual(store.evaluate(1, 13, "Launch", [signal("a", 1, 103)]), [signal("a", 1, 103)]);
+    assert.deepEqual(store.evaluate(1, 14, "Early Economy", [signal("a", 1, 104)]), []);
+    assert.deepEqual(store.evaluate(1, 15, "Early Economy", [signal("a", -1, 105)]), []);
+    assert.deepEqual(store.evaluate(1, 16, "Early Economy", [signal("a", -1, 106)]), [signal("a", -1, 106)]);
+    store.evaluate(1, 17, "Early Economy", [signal("a", -1, 106)]);
+    assert.deepEqual(store.evaluate(1, 18, "Early Economy", [signal("a", -1, 107)]), []);
+    assert.deepEqual(store.evaluate(1, 19, "Early Economy", [signal("a", -1, 108)]), [signal("a", -1, 108)]);
+    store.evaluate(1, 20, "Early Economy", [signal("a", -1, 104)]);
+    assert.deepEqual(store.evaluate(1, 21, "Early Economy", [signal("a", -1, 109)]), []);
+    store.evaluate(1, 70, "Early Economy", [signal("a", -1, 110)]);
+    assert.equal(store.evaluate(1, 21, "Early Economy", [signal("a", -1, 111)]), null);
+    assert.deepEqual(store.evaluate(2, 16, "Early Economy", [signal()]), null);
+  } finally { db.close(); }
+});
+
+test("confirmation and journal outcome survive reopening; sent cooldown uses deliveredAt", async () => {
+  await fixture(path => {
+    const first = open(path);
+    assert.deepEqual(confirm(first.store), [signal("currency/divine", 1, 1100)]);
+    const result = reserve(first.store);
+    assert.equal(result.state, "reserved");
+    if (result.state === "reserved") journalAttempt(first.journal, result.key, 1000, "sent");
+    first.db.close();
+
+    const reopened = open(path, false);
+    try {
+      assert.equal(reopened.store.available(1, 1500, [{...signal(), cooldownMs: 6 * 60 * 60_000}]).length, 0);
+      assert.equal(reopened.store.available(1, 1100 + 6 * 60 * 60_000,
+        [{...signal(), cooldownMs: 6 * 60 * 60_000}]).length, 1);
+      assert.equal(reopened.store.status().sent, 1);
+    } finally { reopened.db.close(); }
+  });
+});
+
+test("tick evaluation accepts ranked candidate pools larger than one Fluxer message", () => {
+  const {db, store} = open();
+  try {
+    const evidence = Array.from({length: 25}, (_, index) => signal(`item-${index}`, 1, 100));
+    assert.deepEqual(store.evaluate(1, 10, "Established", evidence), []);
+    assert.equal(store.evaluate(1, 11, "Established", evidence.map(item => ({...item, observedAt: 101})))?.length, 25);
+    assert.throws(() => reserve(store, 11, "item_price", evidence.slice(0, 11).map(({key}) => key)),
+      /Invalid alert reservation/);
+  } finally { db.close(); }
+});
+
+test("definite rejection releases unattempted intent and local-day type budget", () => {
+  const {db, store} = open();
+  try {
+    confirm(store);
+    const intent = reserve(store);
+    assert.equal(intent.state, "reserved");
+    if (intent.state !== "reserved") return;
+    store.release(intent.key);
+    assert.equal(reserve(store).state, "reserved");
+  } finally { db.close(); }
+});
+
+test("unknown send holds quota for its local day and signal through attempt cooldown", () => {
+  const {db, store, journal} = open();
+  try {
+    confirm(store);
+    const intent = reserve(store, 11, "currency_rate", ["currency/divine"], 1000, 1);
+    assert.equal(intent.state, "reserved");
+    if (intent.state !== "reserved") return;
+    journalAttempt(journal, intent.key, 1100);
+    const cooldown = 6 * 60 * 60_000;
+    assert.equal(store.available(1, 1100 + 500, [{...signal(), cooldownMs: cooldown}]).length, 0);
+    assert.equal(store.available(1, 1100 + cooldown, [{...signal(), cooldownMs: cooldown}]).length, 1);
+    store.evaluate(1, 12, "Established", [signal("currency/divine", 1, 1200)]);
+    assert.deepEqual(store.evaluate(1, 13, "Established", [signal("currency/divine", 1, 1300)]),
+      [signal("currency/divine", 1, 1300)]);
+    assert.equal(reserve(store, 13, "currency_rate", ["currency/divine"], 1100 + cooldown + 1, 1).state, "quota");
+    assert.equal(store.status().unknown, 1);
+  } finally { db.close(); }
+});
+
+test("reconciliation switches cooldown origin from attempt time to confirmed delivery time", () => {
+  const {db, store, journal} = open();
+  try {
+    confirm(store);
+    const intent = reserve(store);
+    assert.equal(intent.state, "reserved");
+    if (intent.state !== "reserved") return;
+    journalAttempt(journal, intent.key, 1100);
+    journal.sent(target.instance, target.bot, intent.key, "reconciled-message", 5000);
+    const cooldown = 6 * 60 * 60_000;
+    assert.equal(store.available(1, 1100 + cooldown + 1, [{...signal(), cooldownMs: cooldown}]).length, 0);
+    assert.equal(store.available(1, 5000 + cooldown, [{...signal(), cooldownMs: cooldown}]).length, 1);
+    assert.equal(store.status().sent, 1);
+  } finally { db.close(); }
+});
+
+test("active cooldown survives quota-day pruning across midnight", () => {
+  const {db, store, journal} = open();
+  try {
+    confirm(store);
+    const intent = store.reserve({generation: 1, hour: 11, type: "currency_rate", day,
+      now: 1000, eligibleUntil: 10_000_000, limit: 3, target,
+      signals: [{key: "currency/divine", cooldownMs: 6 * 60 * 60_000}]});
+    assert.equal(intent.state, "reserved");
+    if (intent.state !== "reserved") return;
+    journalAttempt(journal, intent.key, 1100);
+    store.evaluate(1, 12, "Established", [signal("currency/divine", 1, 1200)]);
+    store.evaluate(1, 13, "Established", [signal("currency/divine", 1, 1300)]);
+    const nextDay = store.reserve({generation: 1, hour: 13, type: "currency_rate", day: "2026-12-02",
+      now: 2000, eligibleUntil: 62_000, limit: 3, target,
+      signals: [{key: "currency/divine", cooldownMs: 6 * 60 * 60_000}]});
+    assert.equal(nextDay.state, "unavailable");
+    assert.equal(store.available(1, 2000, [{...signal(), cooldownMs: 1}]).length, 0);
+  } finally { db.close(); }
+});
+
+test("independent type budgets may use ten slots when configured", () => {
+  const {db, store, journal} = open();
+  try {
+    const currencyKeys = Array.from({length: 5}, (_, i) => `currency-${i}`);
+    const itemKeys = Array.from({length: 5}, (_, i) => `item-${i}`);
+    const evidence = [...currencyKeys, ...itemKeys].map(key => signal(key, 1, 1));
+    store.evaluate(1, 0, "Established", evidence);
+    let reservations = 0;
+    for (let hour = 1; hour <= 5; hour++) {
+      const current = [...currencyKeys, ...itemKeys].map(key => signal(key, 1, hour * 100));
+      const confirmed = store.evaluate(1, hour, "Established", current);
+      assert.equal(confirmed?.length, 10);
+      const now = hour * 60_000;
+      for (const [type, keys] of [["currency_rate", currencyKeys], ["item_price", itemKeys]]) {
+        const result = store.reserve({generation: 1, hour, type, day, now, eligibleUntil: now + 1000,
+          limit: 5, target, signals: keys.map(key => ({key, cooldownMs: 1}))});
+        assert.equal(result.state, "reserved");
+        if (result.state !== "reserved") continue;
+        journalAttempt(journal, result.key, now, "sent");
+        reservations++;
+      }
+    }
+    assert.equal(reservations, 10);
+    const sixth = store.evaluate(1, 6, "Established", [...currencyKeys, ...itemKeys]
+      .map(key => signal(key, 1, 600)));
+    assert.equal(sixth?.length, 10);
+    const blocked = store.reserve({generation: 1, hour: 6, type: "currency_rate", day, now: 360_000,
+      eligibleUntil: 361_000, limit: 5, target, signals: currencyKeys.map(key => ({key, cooldownMs: 1}))});
+    assert.equal(blocked.state, "quota");
+  } finally { db.close(); }
+});
+
+test("league rollover keeps attempted quota reservations and delivery ownership", () => {
+  const {db, store, journal} = open();
+  try {
+    confirm(store);
+    const first = reserve(store, 11, "currency_rate");
+    assert.equal(first.state, "reserved");
+    if (first.state !== "reserved") return;
+    journalAttempt(journal, first.key, 1000);
+    db.prepare("UPDATE current_league SET generation = 2").run();
+    db.exec("BEGIN IMMEDIATE");
+    store.reset();
+    db.exec("COMMIT");
+    assert.equal(store.status().unknown, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM fluxer_delivery WHERE key = ?").get(first.key)?.count, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM alert_ticks").get()?.count, 0);
+  } finally { db.close(); }
+});
+
+test("expired unattempted reservations and stale generations are safely pruned", () => {
+  const {db, store} = open();
+  try {
+    confirm(store);
+    const intent = reserve(store, 11, "currency_rate", ["currency/divine"], 1000, 1);
+    assert.equal(intent.state, "reserved");
+    assert.equal(store.available(1, 62_000, [{...signal(), cooldownMs: 1000}]).length, 1);
+    db.prepare("UPDATE current_league SET generation = 2").run();
+    assert.deepEqual(store.available(1, 63_000, [{...signal(), cooldownMs: 1000}]), []);
+  } finally { db.close(); }
+});

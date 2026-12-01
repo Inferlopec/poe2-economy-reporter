@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { parseDocument } from "yaml";
+import { alertConfig } from "../alerts/config.js";
+import type { AlertConfig } from "../alerts/config.js";
 import { chaseConfig } from "../chase/config.js";
 import type { ChaseConfig } from "../chase/config.js";
 import { dailyConfig } from "../daily/config.js";
@@ -12,6 +14,7 @@ import type { MarketFamily, MarketSource } from "./model.js";
 
 export interface MarketConfig {
   analytics: AnalyticsConfig;
+  alerts: AlertConfig;
   daily: DailyConfig;
   chase: ChaseConfig;
   leagueStartById: ReadonlyMap<string, number>;
@@ -19,7 +22,7 @@ export interface MarketConfig {
 }
 
 export function marketConfig(input: unknown = {}): MarketConfig {
-  const root = settings(input, "", ["market", "daily", "chase", "ranking", "league_warmup"]);
+  const root = settings(input, "", ["market", "alerts", "daily", "chase", "ranking", "league_warmup"]);
   const market = settings(root.market, "market", ["league_start_by_id", "additional_sources", "max_age_hours", "timezone"]);
   const leagueStartById = new Map<string, number>();
   for (const [id, value] of Object.entries(record(market.league_start_by_id === undefined ? {} : market.league_start_by_id))) {
@@ -52,7 +55,7 @@ export function marketConfig(input: unknown = {}): MarketConfig {
     }
   }
   const analytics = analyticsConfig(root, market);
-  return { leagueStartById, sources, analytics, daily: dailyConfig(record(root.daily ?? {}), market),
+  return { leagueStartById, sources, analytics, alerts: alertConfig(root.alerts), daily: dailyConfig(record(root.daily ?? {}), market),
     chase: chaseConfig(root.chase) };
 }
 

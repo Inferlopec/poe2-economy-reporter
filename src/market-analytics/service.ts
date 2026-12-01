@@ -84,7 +84,29 @@ const requiredQuote = (item: MarketItem): PriceQuote =>
 
 export function currentLeagueWarmup(league: CurrentLeague, now: number, config: AnalyticsConfig): Warmup {
   return leagueWarmup(league.id,
-    league.startAt === null ? null : { leagueId: league.id, at: league.startAt }, now, config.warmup);
+    { leagueId: league.id, at: league.selectedAt }, now, config.warmup);
+}
+
+export function warmupPhaseStart(league: CurrentLeague, warmup: Warmup, config: AnalyticsConfig): number {
+  if (warmup.phase === null) return league.selectedAt;
+  const phaseAge = warmup.phase === "launch" ? 0
+    : warmup.phase === "early" ? config.warmup.launchHours
+      : warmup.phase === "stabilization" ? config.warmup.earlyUntilHours
+        : config.warmup.stabilizationUntilHours;
+  return league.selectedAt + phaseAge * HOUR;
+}
+
+export interface AlertObservation {
+  item: MarketItem;
+  current: ValuedObservation;
+  change6h: PriceChange | null;
+  activity: ValuedObservation["activity"];
+}
+
+export interface AlertSnapshot {
+  league: CurrentLeague;
+  warmup: Warmup;
+  observations: AlertObservation[];
 }
 
 class AnalyticsRead {
@@ -143,21 +165,22 @@ class AnalyticsRead {
     return change ? { item, change, activity } : null;
   }
 
-  comparison(value: ValuedObservation | null, quote: PriceQuote, hours: number) {
+  comparison(value: ValuedObservation | null, quote: PriceQuote, hours: number, earliestAt = 0) {
     const current = point(value, quote);
-    if (!current) return null;
+    if (!current || current.at < earliestAt) return null;
     const target = current.at - hours * HOUR;
+    if (target + referenceToleranceMs < earliestAt) return null;
     // The hourly cycle may finish a request across the next hour boundary.
-    const from = Math.max(0, marketHour(target - referenceToleranceMs) - 1);
+    const from = Math.max(0, marketHour(Math.max(earliestAt, target - referenceToleranceMs)) - 1);
     const to = Math.min(marketHour(this.now),
       marketHour(target + referenceToleranceMs + this.config.maxAgeMs));
-    return referenceChange(current, this.points(current.observation.key, quote, from, to), hours * HOUR);
+    return referenceChange(current, this.points(current.observation.key, quote, from, to, earliestAt), hours * HOUR);
   }
 
-  private *points(key: string, quote: PriceQuote, from: number, to: number): IterableIterator<PricePoint> {
+  private *points(key: string, quote: PriceQuote, from: number, to: number, earliestAt = 0): IterableIterator<PricePoint> {
     for (const raw of this.store.history(this.league, key, from, to)) {
       const priced = point(this.value(raw), quote);
-      if (priced) yield priced;
+      if (priced && priced.at >= earliestAt) yield priced;
     }
   }
 
@@ -341,6 +364,30 @@ export class MarketAnalytics {
       return { league: read.league, warmup: currentLeagueWarmup(read.league, now, config),
         coreRates, movers, bossFragments: rankBossFragments(fragments, config.bossFragmentsLimit),
         sources, sourceFreshness, groupStatus };
+    });
+  }
+
+  alertSnapshot(now = Date.now()): AlertSnapshot | null {
+    const config = this.config.analytics;
+    return this.read(now, (read) => {
+      const warmup = currentLeagueWarmup(read.league, now, config);
+      const phaseStart = warmupPhaseStart(read.league, warmup, config);
+      const catalog = new Map(this.store.catalog(read.league).map((item) => [item.key, item]));
+      const observations: AlertObservation[] = [];
+      for (const source of this.config.sources) {
+        const health = read.health(source);
+        if (health?.status === "unavailable" || health?.status === "stale") continue;
+        for (const raw of read.latest(source)) {
+          const item = catalog.get(raw.key);
+          if (!item || item.group === null) continue;
+          const quote = requiredQuote(item);
+          const { current } = read.current(raw, health, quote);
+          if (!current || !point(current, quote)) continue;
+          observations.push({item, current, change6h: read.comparison(current, quote, 6, phaseStart),
+            activity: current.activity});
+        }
+      }
+      return {league: read.league, warmup, observations};
     });
   }
 }

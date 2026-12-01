@@ -25,6 +25,7 @@ interface Request {
   body?: string | FormData;
   deadline?: number;
   onAttempt?: () => void;
+  onRejectedAttempt?: () => void;
 }
 
 const maxAttempts = 3;
@@ -128,6 +129,8 @@ export class FluxerRest {
       const retryAt = this.now() + Math.ceil((retryAfter ?? Math.max(0.25 * 2 ** attempt,
         response.status === 429 ? 1 : 0)) * 1000);
       lastError = new FluxerError(response.status, code, retryAt);
+      if (response.status >= 400 && response.status < 500 && response.status !== 408)
+        options.onRejectedAttempt?.();
       if (response.status === 429 || (response.status === 400 && code === "SLOWMODE_RATE_LIMITED")) {
         if (body.global === true || headers.get("x-ratelimit-global") === "true" ||
             headers.get("x-ratelimit-scope") === "global")

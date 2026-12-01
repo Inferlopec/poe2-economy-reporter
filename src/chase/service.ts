@@ -85,6 +85,19 @@ export class ChaseService {
     return new Set(this.store.chase.list().filter(entry => entry.generation === generation).map(entry => entry.itemKey));
   }
 
+  async verifiedCardLink(key: string, generation: number, bot: string, signal: AbortSignal): Promise<string | null> {
+    const entry = this.store.chase.list().find(row => row.generation === generation && row.itemKey === key);
+    const owned = this.messages;
+    if (!entry || !owned || owned.bot !== bot) return null;
+    const projection = this.store.chase.projection(entry.id);
+    if (!projection || !this.matchesTarget(projection, bot) || owned.get(projection.key)?.state !== "sent")
+      return null;
+    const presence = await owned.presence(projection.key, signal);
+    if (presence.state !== "present" || this.store.chase.projection(entry.id)?.key !== projection.key)
+      return null;
+    return messageLink(this.target.webURL, projection.guild, projection.channel, presence.message.id);
+  }
+
   add(key: string, generation: number, now: number): Message {
     const analysis = this.analytics.item(key, now);
     if (!analysis || analysis.league.generation !== generation) return this.changedLeague();

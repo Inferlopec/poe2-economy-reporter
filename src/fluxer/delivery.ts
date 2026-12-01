@@ -106,22 +106,26 @@ export class OwnedMessages {
     try {
       const version = this.nonceVersion ? (await this.rest.gateway(signal)).version : null;
       if ((retry && version !== this.nonceVersion) || isEligible?.() === false) return this.get(key)!;
-      if (first && !this.journal.claim(instance, this.bot, key, this.now(),
-        version === this.nonceVersion ? version : null)) return this.get(key)!;
+      let claimed = false;
       let attempted = false;
       try {
         const response = await this.rest.request("POST", this.root, signal, {
           channel: this.channel, body, deadline, onAttempt: () => {
             if (isEligible?.() === false) throw new FluxerError(null, "delivery_cancelled");
+            if (first && !claimed) {
+              claimed = this.journal.claim(instance, this.bot, key, this.now(),
+                version === this.nonceVersion ? version : null);
+              if (!claimed) throw new FluxerError(null, "delivery_claim_unavailable");
+            }
             attempted = true;
           },
+          onRejectedAttempt: () => { attempted = false; },
         });
         const sent = this.verify(readMessage(response.data, this.channel), row);
         this.journal.sent(instance, this.bot, key, sent.id, sent.createdAt);
       } catch (error) {
-        if (first && (!attempted || (error instanceof FluxerError && error.status !== null &&
-            error.status >= 400 && error.status < 500 && error.status !== 408)))
-          this.journal.rejected(instance, this.bot, key);
+        if (error instanceof FluxerError && error.code === "delivery_claim_unavailable") return this.get(key)!;
+        if (claimed && !attempted) this.journal.rejected(instance, this.bot, key);
         throw error;
       }
       return this.get(key)!;

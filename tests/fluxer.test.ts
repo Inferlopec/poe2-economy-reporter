@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { removeAlertTables } from "./fixtures/market-schema.mjs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -351,6 +352,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
     let store = new MarketStore(path);
     store.close();
     const old = new DatabaseSync(path);
+    removeAlertTables(old);
     old.exec(`DROP INDEX chase_active_slot; DROP INDEX chase_retired_order;
       DROP TABLE chase_cleanup_cursor; DROP TABLE chase_projections; DROP TABLE chase_entries;
       DROP TABLE daily_run; DROP TABLE fluxer_delivery; PRAGMA user_version = 1;
@@ -366,7 +368,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
       assert.equal(store.delivery.get(api, bot, "missing"), null);
     } finally { store.close(); }
     const db = new DatabaseSync(path, {readOnly: true});
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 4);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 5);
     db.close();
   } finally {
     await rm(dir, {recursive: true, force: true});

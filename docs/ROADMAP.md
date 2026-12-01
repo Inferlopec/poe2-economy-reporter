@@ -1,6 +1,6 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: M1–M6 complete; M7–M10 planned (see the milestone table).
+Status: M1–M6 complete, M7 implemented with live launch calibration pending, M8–M10 planned.
 Scope authority: [specification](SPECIFICATION.md). Repository rules: [AGENTS.md](../AGENTS.md).
 
 ## Delivery strategy
@@ -17,7 +17,7 @@ All milestones are required for the planned 0.4.0 release. M8 requires implement
 | M4 | Daily Reports | M2, M3 | Complete |
 | M5 | Market Commands | M2, M3 | Complete |
 | M6 | Chase Items | M5, M3 | Complete |
-| M7 | Market Alerts | M2, M3, M6 | Planned |
+| M7 | Market Alerts | M2, M3, M6 | Implemented, live calibration pending |
 | M8 | Mechanic Activity | M1, M2, M7 | Planned |
 | M9 | Lifecycle & Retention | M4–M8 | Planned |
 | M10 | Release | M1–M9 | Planned |
@@ -33,25 +33,9 @@ See the [changelog](../CHANGELOG.md) for user-visible changes.
 
 ## M7 — Market Alerts
 
-**Goal:** high-value confirmed price signals with adaptive start-of-league sensitivity.
+Confirmed currency-rate and item-price alerts, Warmup in Daily and Alerts, and durable quota, cooldown, and delivery state are implemented. The [M7 verification record](verification/2026-12-01-market-alerts.md) covers automated acceptance.
 
-### Work
-
-- Implement currency-rate and individual-item alerts, both rise/fall, 6h window, hourly evaluation, two fresh confirmations, independent cooldowns (6h core, 12h item), category-specific percentage/absolute thresholds and eligibility from specification.
-- Apply the [League Warmup schedule](SPECIFICATION.md#92-league-warmup) to alerts and Daily using the shared phase helper. Use the collector's persisted selection time and update the Launch default and example market configuration.
-- Rank candidates, document cross-category comparison policy, combine same-type signals into one message subject to actual API limits. Add Chase card link when available.
-- Persist local-calendar daily message quotas (3 currency, 5 item and 2 mechanic), confirmations, cooldowns and delivery state. Reserve quota and signals before send and hold reservations for ambiguous outcomes as specified. No pings, quiet hours, target or generic group trends, or delayed replay of quota-suppressed signals.
-- Ensure duplicate scheduler ticks, phase changes and restart do not falsely confirm or emit repeated alerts. Record suppressed decisions in appropriately bounded logs/diagnostics.
-
-### Tests and acceptance
-
-- Parameterized tests for each agreed category, exact threshold boundaries, both directions, minimum price/turnover, confirmation reset, stale and missing baselines, cooldown expiration, grouping and message quotas.
-- Verify exact default Warmup boundaries, first selection on a fresh install, and a new league ID. Repeated discovery, failed discovery and restarts preserve the saved time for the same league. Item alert confirmation starts only once the Launch phase ends. Verify that phase transitions neither fabricate history nor replay suppressed signals. DST/local-day quota reset is independent of elapsed Warmup time.
-- During the next observed league launch, review the quality of the item signals that pass all eligibility and confirmation checks on the first day after Launch.
-- Restart/retry/ambiguous delivery tests ensure quota/cooldown and confirmation consistency; no duplicate delivered signal in tested cases. Source outage blocks affected signals only.
-- Mock market scenarios show meaningful alerts without cheap-item spam; output contains reason, prices, delta, activity, confirmation and verified Chase link (where present). Document that thresholds need calibration on real league data.
-
-**Deliverables:** alert engine, quota/cooldown persistence, alert embeds, tests.
+**Open calibration gate:** during the next observed league launch, review the item signals that pass eligibility and confirmation on the first day after Launch. Review the threshold sensitivity and Boss Fragment shortlist on real observations before changing defaults.
 
 ## M8 — Mechanic Activity
 

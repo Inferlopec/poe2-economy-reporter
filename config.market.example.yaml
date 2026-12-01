@@ -54,12 +54,29 @@ daily:
 chase:
   max_items: 10
 
+alerts:
+  enabled: true
+  daily_budgets: {currency_rate: 3, item_price: 5, mechanic_activity: 2}
+  boss_fragments_limit: 5
+  colors: {rise: "#22C55E", fall: "#EF4444", info: "#64748B"}
+  groups:
+    currency_rate: {min_change_percent: 10, cooldown_hours: 6}
+    currency_movers: {min_change_percent: 25, min_change_divine: 0.1, cooldown_hours: 12}
+    socketables: {min_change_percent: 25, min_change_divine: 0.5, cooldown_hours: 12}
+    crafting: {min_change_percent: 25, min_change_divine: 0.1, cooldown_hours: 12}
+    lineage_supports: {min_change_percent: 20, min_change_divine: 1, cooldown_hours: 12}
+    popular_uniques: {min_change_percent: 20, min_change_divine: 2, cooldown_hours: 12}
+    boss_fragments: {min_change_percent: 20, min_change_divine: 0.5, cooldown_hours: 12}
+  # Optional alert movement and cooldown overrides keyed by Runes, SoulCores, or Idols.
+  # Item price and activity eligibility inherit daily.movers and daily.socketable_overrides.
+  socketable_overrides: {}
+
 ranking:
   weights: {percent: 0.40, absolute: 0.35, activity: 0.25}
 
 league_warmup:
   enabled: true
-  launch_hours: 24
+  launch_hours: 48
   early_until_hours: 96
   stabilization_until_hours: 168
   multipliers: {launch: 2, early: 2, stabilization: 1.5, established: 1}

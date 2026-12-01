@@ -114,7 +114,7 @@ function warmupSettings(raw: unknown): WarmupSettings {
     ["enabled", "launch_hours", "early_until_hours", "stabilization_until_hours", "multipliers"]);
   const enabled = warmup.enabled === undefined ? true : warmup.enabled;
   if (typeof enabled !== "boolean") throw Error("league_warmup.enabled must be a boolean");
-  const launchHours = numberSetting(warmup, "launch_hours", 24, path, hours);
+  const launchHours = numberSetting(warmup, "launch_hours", 48, path, hours);
   const earlyUntilHours = numberSetting(warmup, "early_until_hours", 96, path, hours);
   const stabilizationUntilHours = numberSetting(warmup, "stabilization_until_hours", 168, path, hours);
   if (launchHours >= earlyUntilHours || earlyUntilHours >= stabilizationUntilHours)

@@ -200,6 +200,7 @@ test("restart, HTTP 304 and reordered 200s cannot create fresh independent obser
   await run();
   const league = store.currentLeague();
   const [first] = [...store.observationsAt(league, startHour)];
+  assert.equal(league.selectedAt, now);
   assert.equal(league.startAt, null);
   assert.equal(first.fetchedAt, now);
   assert.equal(first.sourceObservedAt, null);
@@ -219,6 +220,7 @@ test("restart, HTTP 304 and reordered 200s cannot create fresh independent obser
   t.after(() => store.close());
   await run();
   assert.equal(calls.length, 2);
+  assert.equal(store.currentLeague().selectedAt, league.selectedAt);
 
   for (const next of ["304", "reorder", "stale", "changed"]) {
     mode = next;
@@ -236,6 +238,7 @@ test("restart, HTTP 304 and reordered 200s cannot create fresh independent obser
       assert.ok(store.coreRates(league, marketHour(now)).every(({ rate }) => rate === null));
     }
     assert.equal(store.currentLeague().id, "First Trade");
+    assert.equal(store.currentLeague().selectedAt, league.selectedAt);
   }
   assert.deepEqual([...store.history(league, first.key)].map(({ hour }) => hour), [startHour, startHour + 4]);
 });
@@ -323,6 +326,7 @@ test("invalid first startup waits, verified rollover is transactional and reject
   discovery = available("First Trade");
   await run();
   const first = store.currentLeague();
+  assert.equal(first.selectedAt, now);
   const firstHour = marketHour(now);
   const catalog = store.catalog(first);
   assert.equal(first.startAt, null);
@@ -331,6 +335,7 @@ test("invalid first startup waits, verified rollover is transactional and reject
   discoveryStatus = 206;
   await run();
   assert.equal(store.currentLeague().id, first.id);
+  assert.equal(store.currentLeague().selectedAt, first.selectedAt);
   assert.equal(store.sourceHealth("leagues", "discovery").error, "HTTP 206");
   discoveryStatus = 200;
   const write = new DatabaseSync(path);
@@ -350,6 +355,7 @@ test("invalid first startup waits, verified rollover is transactional and reject
   await run();
   const next = store.currentLeague();
   assert.equal(next.id, "New Trade");
+  assert.equal(next.selectedAt, now);
   assert.equal(next.startAt, Date.parse(start));
   assert.deepEqual(store.catalog(next), []);
   assert.equal(store.status().latestCurrencyHour, null);

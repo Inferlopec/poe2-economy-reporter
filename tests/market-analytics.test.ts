@@ -164,9 +164,11 @@ test("Warmup uses elapsed hours across DST and rejects missing, mismatched and f
   const start = { leagueId: "Trade", at: Date.UTC(2026, 9, 24, 12) };
   for (const [age, phase, day, percent, items, mechanics] of [
     [0, "launch", 1, 2, false, false],
-    [23.999, "launch", 1, 2, false, false],
-    [24, "early", 2, 2, true, false],
+    [47.999, "launch", 2, 2, false, false],
+    [48, "early", 3, 2, true, false],
+    [96 - 1 / HOUR, "early", 4, 2, true, false],
     [96, "stabilization", 5, 1.5, true, false],
+    [168 - 1 / HOUR, "stabilization", 7, 1.5, true, false],
     [168, "established", 8, 1, true, true],
   ]) {
     const result = leagueWarmup("Trade", start, start.at + age * HOUR, settings);
@@ -353,5 +355,5 @@ test("Daily ranks boss fragments by current Div turnover, keeps fixed core rows 
     health("leagues", "discovery", at(1)));
   assert.notEqual(priorGeneration, next.generation);
   assert.equal(market.history(item(uniques, "weapon").key, "league", at(1)), null);
-  assert.equal(market.daily(at(1)).warmup.state, "unknown");
+  assert.equal(market.daily(at(1)).warmup.phase, "launch");
 });

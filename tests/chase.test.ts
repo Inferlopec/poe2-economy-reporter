@@ -167,6 +167,20 @@ test("Chase validates configuration and publishes exactly one pinned empty index
   assert.equal(ctx.server.calls.filter(call => call.method === "POST" || call.method === "PUT").length, 2);
 });
 
+test("alert links require a present, journal-owned card in the current Chase projection", async t => {
+  const ctx = setup(t);
+  ctx.run("!poe chase add Affordable Rune");
+  const [entry] = ctx.store.chase.list();
+  assert.equal(await ctx.chase.verifiedCardLink(entry.itemKey, entry.generation, bot, signal), null);
+  await ctx.refresh();
+  const card = ctx.card(affordable.name);
+  assert.equal(await ctx.chase.verifiedCardLink(entry.itemKey, entry.generation, bot, signal),
+    `${target.webURL}/channels/100/101/${card.id}`);
+  assert.equal(await ctx.chase.verifiedCardLink(entry.itemKey, entry.generation, "999", signal), null);
+  ctx.server.messages.delete(card.id);
+  assert.equal(await ctx.chase.verifiedCardLink(entry.itemKey, entry.generation, bot, signal), null);
+});
+
 test("Chase shares M5 selection, distinguishes variants, and enforces the ten-item cap without resetting a duplicate", async t => {
   const ctx = setup(t);
   const many = Array.from({length: 9}, (_, i) => ({id: `test-${i}`, name: `Test Rune ${i}`, price: i + 1}));
