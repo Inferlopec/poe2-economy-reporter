@@ -4,7 +4,7 @@ PoE2 Economy Reporter is a self-hosted TypeScript service that collects hourly P
 
 ## Current implementation
 
-The current checkout includes the standalone market collector, shared market analytics, scheduled Daily reports, Market commands, the Chase watchlist, and price alerts. See the [roadmap](docs/ROADMAP.md) for launch calibration, Mechanic Activity, lifecycle, and retention.
+The current checkout includes the standalone market collector, shared market analytics, scheduled Daily reports, Market commands, the Chase watchlist, and price alerts. See the [roadmap](docs/ROADMAP.md) for launch calibration, lifecycle, and retention.
 
 | Channel | Current use |
 | --- | --- |

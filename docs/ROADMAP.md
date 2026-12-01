@@ -1,13 +1,13 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: M1–M6 complete, M7 implemented with live launch calibration pending, M8–M10 planned.
+Status: M1–M6 complete, M7 implemented with live launch calibration pending, M9–M10 planned, M8 deferred.
 Scope authority: [specification](SPECIFICATION.md). Repository rules: [AGENTS.md](../AGENTS.md).
 
 ## Delivery strategy
 
-Deliver the ten planned milestones in sequence. Inspect and reuse suitable existing code before changing it. Do not treat this roadmap as authorization to start a milestone; each step requires the user's instruction. Keep the project buildable and report results before proceeding.
+Continue the 0.4.0 sequence with M9 and M10. Inspect and reuse suitable existing code before changing it. Do not treat this roadmap as authorization to start a milestone; each step requires the user's instruction. Keep the project buildable and report results before proceeding.
 
-All milestones are required for the planned 0.4.0 release. M8 requires implementing and testing Mechanic Activity with publication disabled by default. Live enablement is a separate decision after test feedback and provider verification. A required production behavior that depends on an unverified external contract remains blocked until validation. Unit tests or mocks cannot substitute for physical-storage or installed-server integration tests. Do not tag or publish a release without explicit approval.
+The planned 0.4.0 release requires M1–M7, M9 and M10. A required production behavior that depends on an unverified external contract remains blocked until validation. Unit tests or mocks cannot substitute for physical-storage or installed-server integration tests. Do not tag or publish a release without explicit approval.
 
 | ID | Milestone | Main dependency | Status |
 |---|---|---|---|
@@ -18,9 +18,9 @@ All milestones are required for the planned 0.4.0 release. M8 requires implement
 | M5 | Market Commands | M2, M3 | Complete |
 | M6 | Chase Items | M5, M3 | Complete |
 | M7 | Market Alerts | M2, M3, M6 | Implemented, live calibration pending |
-| M8 | Mechanic Activity | M1, M2, M7 | Planned |
-| M9 | Lifecycle & Retention | M4–M8 | Planned |
-| M10 | Release | M1–M9 | Planned |
+| M8 | [Mechanic Activity](#m8--mechanic-activity) | M1, M2, M7 | Deferred beyond 0.4.0 |
+| M9 | Lifecycle & Retention | M4–M7 | Planned |
+| M10 | Release | M1–M7, M9 | Planned |
 
 Dependencies indicate functional prerequisites, not permission to delay safety-critical behavior. Design idempotency, timestamps, league isolation, configuration validation and message ownership into the first relevant milestone; M9 hardens and integrates their lifecycle behavior rather than introducing them for the first time.
 
@@ -36,27 +36,6 @@ See the [changelog](../CHANGELOG.md) for user-visible changes.
 Confirmed currency-rate and item-price alerts, Warmup in Daily and Alerts, and durable quota, cooldown, and delivery state are implemented. The [M7 verification record](verification/2026-12-01-market-alerts.md) covers automated acceptance.
 
 **Open calibration gate:** during the next observed league launch, review the item signals that pass eligibility and confirmation on the first day after Launch. Review the threshold sensitivity and Boss Fragment shortlist on real observations before changing defaults.
-
-## M8 — Mechanic Activity
-
-**Goal:** implement and test experimental detection of abnormal turnover growth in game-mechanic markets with publication disabled for the initial rollout.
-
-### Work
-
-- Verify provider turnover semantics, aggregation interval, primary currency, optional traded-quantity data and group coverage. Explicitly record unknowns. Do not sum overlapping observations as independent transactions.
-- Validate mechanic mappings for Breach, Ritual, Delirium, Expedition, Abyss, Essence and Bossing against available current-league data. Deduplicate within each mechanic.
-- Define comparable cohort, coverage gates, minimum observations and seven-day median baseline. Default ≥50% turnover increase, ≥40% members increased, ≥3 active comparable members, two fresh confirmations, 24h cooldown and earliest day 8. Separate from price alerts; only growth.
-- Address price-driven monetary-volume inflation in output/logic. Do not infer demand or profitability from turnover. Use valid quantities or explicitly qualified proxies only where evidence permits.
-- Implement mechanic alert card with totals, baseline, member count, leaders and price changes; bounded activity chart using shared renderer where feasible. Add an independent two-message daily budget and configuration toggle that defaults to disabled.
-
-### Tests and acceptance
-
-- Stable turnover, broad growth, single-item outlier, price-only inflation, missing members, changing cohort, duplicate samples, zero baseline, insufficient history and stale snapshots.
-- Day 8 gate, confirmation, per-mechanic cooldown and 2-message quota; no falling-activity or generic category price trends. No fabricated time-window labels.
-- Review real response fixtures and recorded sampling behavior. An unresolved turnover window or coverage blocks live enablement, while the tested disabled module can ship. Collect test feedback before deciding whether to enable publication.
-- Verify representative charts and payloads with fixtures or authorized tests. Provide diagnostics that explain why a candidate qualified or was skipped.
-
-**Deliverables:** mechanic mapping and activity engine, configuration, embeds, diagnostics, tests, provider-contract evidence.
 
 ## M9 — Lifecycle & Retention
 
@@ -90,15 +69,15 @@ Confirmed currency-rate and item-price alerts, Warmup in Daily and Alerts, and d
 
 - Run full regression suite, type checking, build, lint if configured, dependency/security review and Docker/Compose build/smoke tests. Use isolated temporary data and test channels, not production volumes.
 - Audit code against specification: no Gryt runtime or webhook dependency, no unsupported external services, and no excluded features.
-- Verify clean install, configuration validation, healthcheck, graceful shutdown, persistence, restart recovery, partial-source degradation, Fluxer outage and league-change scenario. Test Daily, Market, Chase and price alerts. Verify that Mechanic Activity ships disabled, record test feedback and defer any decision to enable it until review.
-- Update README, configuration example and env template, CLI docs, CHANGELOG, setup/permissions/channel instructions, storage sizing, API contract notes, operational limitations and troubleshooting. Explicitly describe experimental mechanism activation and safe behavior if unsupported.
+- Verify clean install, configuration validation, healthcheck, graceful shutdown, persistence, restart recovery, partial-source degradation, Fluxer outage and league-change scenario. Test Daily, Market, Chase and price alerts.
+- Update README, configuration example and env template, CLI docs, CHANGELOG, setup/permissions/channel instructions, storage sizing, API contract notes, operational limitations and troubleshooting.
 - Produce release-readiness report with tests actually executed, live-server evidence, unresolved assumptions, calibration recommendations and any blockers. Document deployment with a dedicated volume.
 
 ### Tests and acceptance
 
-- M1–M9 acceptance criteria are satisfied for the supported release scope. Installed API compatibility and physical attachment reclamation for hourly PNG replacement are release gates. Unverified production turnover semantics can be recorded as a limitation for the disabled, tested Mechanic Activity module.
+- Acceptance criteria for M1–M7 and M9 are satisfied. Installed API compatibility and physical attachment reclamation for hourly PNG replacement are release gates.
 - All automated tests, typecheck and build pass; Docker starts using documented settings, maintains state and survives restart. Verify the approved Market command cleanup and preservation of other user messages. No secret leakage.
-- Verify agreed defaults: six core rates, 57 maximum Daily rows, 09:00 Europe/Riga, hourly observations, full current-league history, two-hour freshness, 10 Chase entries, 7-day Warmup, 3/5/2 daily alert-message budgets, 72/72/24h retention. Config overrides tested.
+- Verify agreed defaults: six core rates, 57 maximum Daily rows, 09:00 Europe/Riga, hourly observations, full current-league history, two-hour freshness, 10 Chase entries, 7-day Warmup, 3 Currency Rate and 5 Item Price messages per day, 72/72/24h retention. Config overrides tested.
 - Verify exclusions and no duplicate messages in tested recovery cases. Report any platform-level limits on exactly-once behavior.
 - Version and changelog prepared consistently for approval; do not commit, tag, publish images or deploy without explicit instruction.
 
@@ -109,3 +88,39 @@ Use the completion report format in [AGENTS.md](../AGENTS.md). Keep dated test d
 ## Calibration after deployment
 
 Use observed Daily output and alert logs to evaluate selection quality, threshold sensitivity and ranking weights; measure disk footprint and attachment lifecycle in operation. Adjust configuration only after reviewing evidence with the owner. Calibration is not a license to silently alter approved defaults. New target-price, multi-league or web-dashboard features are out of scope and require separate decisions.
+
+## Deferred milestones
+
+### M8 — Mechanic Activity
+
+**Status:** deferred. A future release and implementation schedule are open.
+
+**Goal:** detect abnormal growth in monetary turnover for game-mechanic markets.
+
+#### Proposed work
+
+- Verify provider turnover semantics, aggregation interval, primary currency, optional traded-quantity data and group coverage. Explicitly record unknowns. Do not sum overlapping observations as independent transactions.
+- Validate the candidate mappings against current-league data. Deduplicate item IDs within each mechanic and allow overlap with Daily groups.
+- Define comparable cohorts, coverage gates and minimum observations. Start with a proposed seven-day median of comparable hourly observations for a fixed eligible cohort. Skip missing or zero baselines and insufficient coverage. Compare consistent units and windows, including when membership changes.
+- Proposed thresholds are ≥50% turnover growth, growth in ≥40% of comparable members, ≥3 active comparable members, two fresh confirmations, a 24h cooldown and eligibility from day 8 onward.
+- Address price-driven monetary-volume inflation in output/logic. Do not infer demand or profitability from turnover. Use valid quantities or explicitly qualified proxies only where evidence permits.
+- Implement a mechanic alert card with current turnover, change from baseline, baseline period, active and eligible member counts, leading items with turnover and price changes, and source status. Include a bounded activity chart using the shared renderer where feasible. Add an independent two-message daily budget and a configuration toggle that defaults to disabled.
+
+| Mechanic | Candidate groups and items |
+|---|---|
+| Breach | Breach Splinters, Breachstones, Catalysts |
+| Ritual | Omens, Ritual boss-access items |
+| Delirium | Liquid Emotions, Simulacrum Splinters |
+| Expedition | Logbooks, Verisium, Alloys, Flux |
+| Abyss | Abyssal Bones and verified associated materials |
+| Essence | Essences |
+| Bossing | Boss Fragments |
+
+#### Proposed tests and acceptance
+
+- Stable turnover, broad growth, single-item outlier, price-only inflation, missing members, changing cohort, duplicate samples, zero baseline, insufficient history and stale snapshots.
+- Day 8 gate, confirmation, per-mechanic cooldown and 2-message quota; no falling-activity or generic category price trends. No fabricated time-window labels.
+- Review real response fixtures and recorded sampling behavior. Resolve the turnover window and coverage and review test feedback before enabling publication.
+- Verify representative charts and payloads with fixtures or authorized tests. Provide diagnostics that explain why a candidate qualified or was skipped.
+
+**Deliverables:** mechanic mapping and activity engine, configuration, embeds, diagnostics, tests, provider-contract evidence.

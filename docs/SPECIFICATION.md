@@ -13,11 +13,11 @@ Four Fluxer channels share one bot and one normalized market database:
 | Channel | Purpose |
 |---|---|
 | `#daily` | Scheduled market overview, seven sections in three thematic messages |
-| `#alerts` | Confirmed exceptional price moves and experimental mechanic activity signals |
+| `#alerts` | Confirmed exceptional currency-rate and item-price moves |
 | `#market` | Commands, search, item cards, history and watchlist management |
 | `#chase_items` | One persistent message per tracked variant and one pinned index |
 
-Scope exclusions: Gryt support, webhooks, migration of prior deployment state or configuration, multiple simultaneous leagues, archival of prior leagues, target prices, personal notifications, curator roles, generic category price-trend alerts, custom valuation of equipment rolls/corruptions, Russian localization, web dashboard. Mechanic Activity is experimental and ships disabled.
+Scope exclusions: Gryt support, webhooks, migration of prior deployment state or configuration, multiple simultaneous leagues, archival of prior leagues, target prices, personal notifications, curator roles, generic category price-trend alerts, custom valuation of equipment rolls/corruptions, Russian localization, web dashboard, and Mechanic Activity alerts.
 
 ## 2. Data acquisition and catalog
 
@@ -187,7 +187,7 @@ Manual queries and Chase never apply automatic-publication price/volume cutoffs 
 | Popular Uniques | `#EA8A35` |
 | Boss Fragments | `#BE185D` |
 
-Daily currency cards use inline fields; lists use compact aligned monospaced rows or equivalent. Market/Chase use inline stats, thumbnail and chart; alerts use event colors (green `#22C55E` for price rise, red `#EF4444` for fall, gray `#64748B` for info; mechanic activity can use a distinct purple accent). Yellow warnings and signed arrows/emoji convey direction; do not rely on arbitrary colored text fields unsupported by native embeds. Display `Div`, `Ex`, `N/A` consistently. No excessive decoration or fake rendering controls. Footer includes source and observation/update time; time format is English and configured timezone. Use truncation or multiple compliant messages only where API limits require it; never drop required facts silently. Prior discussion cited up to 25 fields and 10 embeds per message, but actual installed-server field, aggregate character, image and rate limits must be tested. Inline layout is responsive and cannot be guaranteed to match a mockup pixel-for-pixel.
+Daily currency cards use inline fields; lists use compact aligned monospaced rows or equivalent. Market/Chase use inline stats, thumbnail and chart; alerts use event colors (green `#22C55E` for price rise, red `#EF4444` for fall, gray `#64748B` for info). Yellow warnings and signed arrows/emoji convey direction; do not rely on arbitrary colored text fields unsupported by native embeds. Display `Div`, `Ex`, `N/A` consistently. No excessive decoration or fake rendering controls. Footer includes source and observation/update time; time format is English and configured timezone. Use truncation or multiple compliant messages only where API limits require it; never drop required facts silently. Prior discussion cited up to 25 fields and 10 embeds per message, but actual installed-server field, aggregate character, image and rate limits must be tested. Inline layout is responsive and cannot be guaranteed to match a mockup pixel-for-pixel.
 
 ## 8. Chase Items
 
@@ -201,7 +201,7 @@ Hourly after fresh data, edit each card and replace its chart even if price is u
 
 ## 9. Alerts
 
-Three types: Currency Rate, Item Price, Mechanic Activity (experimental). No generic group price alerts and no target price alerts. Price alerts in both directions across all automatic price categories; mechanic alerts for increasing activity only. Continuous 24/7 publication, no pings/mentions, no quiet hours, no delayed alerts. If item is tracked, include verified Chase message link where available; never suppress a valid signal just because card is missing.
+Currency Rate and Item Price alerts cover moves in both directions across all automatic price categories. Continuous 24/7 publication, no pings/mentions, no quiet hours, no delayed alerts. If item is tracked, include verified Chase message link where available; never suppress a valid signal just because card is missing.
 
 ### 9.1 Price-alert defaults
 
@@ -221,12 +221,12 @@ Apply applicable minimum item price and activity eligibility from section 4.2, n
 
 M7 uses a seven-day Warmup measured in elapsed hours from the persisted league selection time. This also applies when a new installation first selects a league already in progress.
 
-| Phase | Age | Percent-threshold multiplier | Core rate alerts | Item price alerts | Mechanic alerts |
-|---|---|---:|---|---|---|
-| Launch | 0–<48h (days 1–2) | ×2 | After sufficient history/confirmation | Off | Off |
-| Early Economy | 48–<96h (days 3–4) | ×2 | On | On | Off |
-| Stabilization | 96–<168h (days 5–7) | ×1.5 | On | On | Off |
-| Established | ≥168h (day 8 onward) | ×1 | On | On | Eligible if enabled and history is adequate |
+| Phase | Age | Percent-threshold multiplier | Core rate alerts | Item price alerts |
+|---|---|---:|---|---|
+| Launch | 0–<48h (days 1–2) | ×2 | After sufficient history/confirmation | Off |
+| Early Economy | 48–<96h (days 3–4) | ×2 | On | On |
+| Stabilization | 96–<168h (days 5–7) | ×1.5 | On | On |
+| Established | ≥168h (day 8 onward) | ×1 | On | On |
 
 Multiplier applies to percentage thresholds only, not price floors, absolute movement or activity. Daily, collection, Market and Chase remain active throughout. Show the phase and day since selection in Daily during Warmup. Configure phase durations/multipliers and Warmup enablement. If the collector has yet to select a league, alert evaluation waits for valid discovery. Do not manufacture history or send retrospective alerts when transitioning phases. Defaults require operational calibration.
 
@@ -234,25 +234,11 @@ The Launch phase pauses item alerts while players are likely to be focused on th
 
 ### 9.3 Mechanic Activity Alerts
 
-Implement this experimental module in 0.4.0 with publication disabled by default. Review test feedback and verify provider turnover semantics and coverage before enabling it. Its scope is increases in trading activity for concrete farming mechanics. Proposed membership, subject to source verification and current league content:
-
-| Mechanic | Candidate groups/items |
-|---|---|
-| Breach | Breach Splinters, Breachstones, Catalysts |
-| Ritual | Omens, Ritual boss-access items |
-| Delirium | Liquid Emotions, Simulacrum Splinters |
-| Expedition | Logbooks, Verisium, Alloys, Flux |
-| Abyss | Abyssal Bones and verified associated materials |
-| Essence | Essences |
-| Bossing | Boss Fragments |
-
-Membership may overlap Daily groups; deduplicate item IDs within each mechanic. Validate actual data coverage; avoid interpreting missing members as zero volume. Working defaults: total monetary turnover ≥50% above median baseline from previous seven days; ≥40% of comparable eligible members with increased turnover; minimum three active comparable members; two fresh confirmations; 24h cooldown per mechanic; enable no earlier than league day 8. Define the active set, baseline/current comparison, data coverage threshold and minimum baseline observations in a tested algorithm; the exact coverage and baseline sampling rules are not agreed. Proposed baseline: median of comparable historical hourly turnover observations of a fixed eligible cohort; do not sum overlapping rolling turnover samples as if independent. Compare consistent units/windows. Skip when baseline is missing/zero or coverage insufficient; if membership changes materially, compare only defensible cohorts. Establish the provider aggregation semantics before enabling in production. Add configuration switch; experimental status does not authorize emitting unverified signals.
-
-Distinguish increased monetary turnover from increased units traded. Price appreciation alone can inflate monetary turnover. If source provides valid traded quantity, use it for context; otherwise label a volume/price-derived quantity proxy clearly only if justified by units and sampling windows. Do not represent a heuristic as actual trades or demand. At minimum include price changes for leading items and explain that this is a turnover signal, not proof of higher farm profit. Alert card: mechanic name, current turnover, change vs baseline, active/eligible member count, leading items (volume change and price change), baseline/time period and source status; include a bounded activity history chart where feasible using the shared rendering pipeline. No falling-activity alerts.
+See the [deferred M8 milestone](ROADMAP.md#m8--mechanic-activity) for the proposal.
 
 ### 9.4 Delivery and quotas
 
-Use separate daily message budgets for Currency Rate (3), Item Price (5) and Mechanic Activity (2 when enabled). The initial maximum is eight alerts per local calendar day in the configured timezone. Group simultaneous qualifying signals of the same type into one message with multiple embeds, subject to verified API limits. Each message consumes one slot. Rank and limit the included signals as needed. Skip signals that exceed the quota and evaluate the market again on the next normal cycle.
+Use separate daily message budgets for Currency Rate (3) and Item Price (5). The default maximum is eight messages per local calendar day in the configured timezone. Group simultaneous qualifying signals of the same type into one message with multiple embeds, subject to verified API limits. Each message consumes one slot. Rank and limit the included signals as needed. Skip signals that exceed the quota and evaluate the market again on the next normal cycle.
 
 Before POST, atomically reserve one quota slot for the message and reserve the included signals against repeat sends. A confirmed send commits the usage and cooldowns. A definite rejection releases the reservations or reuses them for a bounded retry of the same send. Record an ambiguous outcome as `unknown` and keep reservations during reconciliation. If the outcome remains unresolved, retain the quota reservation through the local quota day and the signal reservations through the applicable cooldowns from the send attempt. Keep `unknown` distinct from confirmed delivery and persist these records across restarts.
 
@@ -309,14 +295,8 @@ ranking:
 alerts:
   compare_hours: 6
   confirmations: 2
-  quotas: {currency: 3, item: 5, mechanic: 2}
-  cooldown_hours: {currency: 6, item: 12, mechanic: 24}
-  mechanic_activity:
-    enabled: false
-    increase_percent: 50
-    member_share_percent: 40
-    min_members: 3
-    baseline_days: 7
+  quotas: {currency: 3, item: 5}
+  cooldown_hours: {currency: 6, item: 12}
 league_warmup:
   enabled: true
   launch_hours: 48
@@ -330,7 +310,7 @@ retention:
   cleanup_interval_minutes: 60
 ```
 
-Add all category-level Daily/alert thresholds, limits, optional subcategory overrides, mechanic mappings, enable/disable controls, colors, retry/freshness policy and other documented parameters to actual validated config. Keep Mechanic Activity disabled in the initial deployment. Document diagnostics and the criteria for enabling it after test feedback and verification of turnover semantics and coverage. Secrets via environment. Do not change defaults to make tests pass. Document all supported configuration keys and example values.
+Add all category-level Daily/alert thresholds, limits, optional subcategory overrides, enable/disable controls, colors, retry/freshness policy and other documented parameters to actual validated config. Document diagnostics. Secrets via environment. Do not change defaults to make tests pass. Document all supported configuration keys and example values.
 
 Operational requirements: single application container with persistent volume; healthcheck; graceful shutdown; robust restarts; bounded concurrency/retries; structured logs with component/source/league/item/message context without secrets; diagnostics for version, config validation, coverage/freshness, league phase, DB/storage usage, delivery/retention/watchlist status. Preserve existing CLI conventions when practical; exact diagnostic command names are not mandated. Health should distinguish process/database failure from degraded external sources so a transient API outage does not create a restart loop. Provide Docker/Compose and setup instructions for bot token, permissions and channels. No automatic external notifications for operational failures beyond specified Daily notices.
 
@@ -344,13 +324,12 @@ Separate product decisions from unresolved implementation details:
 |---|---|
 | poe.ninja endpoints, identities, coverage, core item IDs | Verified against public responses on 2026-11-30; see the [source contract](integrations/POE_NINJA.md). |
 | League selection and Warmup | Selection by provider league ID is verified. M7 uses the [persisted selection time](#92-league-warmup) for Warmup. |
-| Turnover and listing semantics | Turnover denomination and listing-count meaning are verified. The aggregation window and overlap semantics remain unknown; this blocks live Mechanic Activity. |
+| Turnover and listing semantics | Turnover denomination and listing-count meaning are verified. See the [source contract](integrations/POE_NINJA.md) for unresolved aggregation details. |
 | Fluxer Gateway, REST, permissions, and payload limits | Verified on build `2026.1130.3209`; recheck after server upgrades. See the [integration guide](integrations/FLUXER.md) and [verification record](verification/2026-11-30-fluxer.md). |
 | Physical attachment reclamation | Not verified. Remains a hard M9/release gate; an HTTP success is not proof of storage cleanup. |
 | Numerical thresholds and score weights | Configurable initial defaults; calibration on a longer real market series remains open. |
 | Ranking normalization and historical matching tolerance | Recorded in [analytics decisions](decisions/MARKET_ANALYTICS.md), with cross-group ordering in [alert decisions](decisions/MARKET_ALERTS.md). |
 | Currency Movers Daily floors and Boss Fragment alert eligibility | Currency Movers uses the documented provisional defaults. Boss Fragments use the [turnover shortlist](#91-price-alert-defaults). |
-| Mechanic cohort and coverage rules | Unresolved; define and validate in M8 before enabling publication. |
 | Delivery retry, catch-up, and ambiguous POST recovery | Bounded behavior is implemented and documented; platform guarantees remain limited to tested nonce and history behavior. |
 | SQLite footprint and reclamation | Benchmarked on local WSL ext4; results are historical and hardware-dependent. See [M1 verification](verification/M1-market-data.md). |
 
