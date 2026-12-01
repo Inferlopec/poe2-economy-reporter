@@ -1,6 +1,6 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: M1–M6 complete, M7 implemented with post-deployment verification and calibration, M9 complete, M10 in progress for 0.4.0-rc.1, M8 deferred.
+Status: M1–M6 complete, M7 implemented with post-deployment verification and calibration, M9 complete, M10 release candidate published, M8 deferred.
 Scope authority: [specification](SPECIFICATION.md). Repository rules: [AGENTS.md](../AGENTS.md).
 
 ## Delivery strategy
@@ -18,7 +18,7 @@ The 0.4.0 release requires M1–M7, M9 and M10, with the live alert follow-up be
 | M7 | Market Alerts | M2, M3, M6 | Implemented, live follow-up after deployment |
 | M8 | [Mechanic Activity](#m8--mechanic-activity) | M1, M2, M7 | Deferred beyond 0.4.0 |
 | M9 | Lifecycle & Retention | M4–M7 | Complete |
-| M10 | Release | M1–M7, M9 | 0.4.0-rc.1 prepared locally; publication and GHCR install pending |
+| M10 | Release | M1–M7, M9 | 0.4.0-rc.1 published and installed from GHCR in an isolated test; stable release pending |
 
 Dependencies indicate functional prerequisites, not permission to delay safety-critical behavior. Design idempotency, timestamps, league isolation, configuration validation and message ownership into the first relevant milestone; M9 hardens and integrates their lifecycle behavior rather than introducing them for the first time.
 
@@ -47,7 +47,7 @@ The installed storage probe confirmed reclamation for 100 ordinary Chase PNG rep
 
 **Goal:** complete, deployable Fluxer-only 0.4.0 with evidence of correctness and documented limitations.
 
-Local RC acceptance and outstanding checks are recorded in the [0.4.0-rc.1 readiness report](verification/2026-12-01-release-candidate.md). See the [installation guide](INSTALLATION.md) for deployment from the published image.
+RC acceptance, publication and the clean GHCR installation are recorded in the [0.4.0-rc.1 readiness report](verification/2026-12-01-release-candidate.md). See the [installation guide](INSTALLATION.md) for deployment from the published image.
 
 ### Work
 
@@ -56,7 +56,6 @@ Local RC acceptance and outstanding checks are recorded in the [0.4.0-rc.1 readi
 - Verify clean install, configuration validation, healthcheck, graceful shutdown, persistence, restart recovery, partial-source degradation, Fluxer outage and league-change scenario. Test Daily, Market, Chase and price alerts.
 - Update README, configuration example and env template, CLI docs, CHANGELOG, setup/permissions/channel instructions, storage sizing, API contract notes, operational limitations and troubleshooting.
 - Produce release-readiness report with tests actually executed, live-server evidence, unresolved assumptions, calibration recommendations and any blockers. Document deployment with a dedicated volume.
-- Prepare `0.4.0-rc.1` with a version-specific GHCR image tag and GitHub Pre-release. Keep GHCR `latest` and GitHub's latest release on the stable channel. Repeat the clean installation from GHCR after approved publication.
 
 ### Tests and acceptance
 

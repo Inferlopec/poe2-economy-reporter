@@ -1,6 +1,6 @@
 # 0.4.0-rc.1 release readiness — 2026-12-01
 
-Status: local release candidate built and tested. Publication and the clean GHCR install are pending.
+Status: 0.4.0-rc.1 published and verified from GHCR.
 
 ## Local release acceptance
 
@@ -24,4 +24,10 @@ The regression suite covers the approved Daily schedule and row limits, currency
 - Physical reclamation of original PNGs was measured after 100 ordinary Chase chart replacements, including deletion of the replacement and the expired Market graph. The installed Chase service also passed a separate smoke test. These results apply to the tested Fluxer build and filesystem backend. Thumbnail and cache reclamation were outside the measurement. [M9 verification](2026-12-01-lifecycle-retention.md#retain-then-delete-follow-up)
 - An ambiguous write remains unknown until reconciliation establishes its outcome. Recovery depends on the verified deduplication window and the messages visible in bounded history. [Fluxer delivery contract](../integrations/FLUXER.md#delivery-and-permissions)
 - Live alert publication and launch calibration are post-deployment follow-up. Review threshold sensitivity and the Boss Fragment shortlist on real observations during the next observed league launch. [M7 follow-up](../ROADMAP.md#m7--market-alerts)
-- After approved publication, install using the tagged files in a clean directory, pull the exact GHCR tag, and confirm the registry image and GitHub release metadata. The local acceptance used an image built from the checkout.
+
+## Publication and clean GHCR installation
+
+- The annotated tag `v0.4.0-rc.1` points to commit `9d4380794be07a429e580333f643ad7676665aae`. GitHub published it as a non-draft pre-release on 2026-12-01. Both the [Release workflow](https://github.com/Inferlopec/poe2-economy-reporter/actions/runs/46725718434) and the [Verify workflow](https://github.com/Inferlopec/poe2-economy-reporter/actions/runs/46725718402) passed. [GitHub Pre-release](https://github.com/Inferlopec/poe2-economy-reporter/releases/tag/v0.4.0-rc.1)
+- The public image `ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.1` has digest `sha256:c7b13c910ab7b5907b45f9d2bc3926fc9ee3d20dc7f8bbe8204f83a72a5d5af6`. The pull with an empty Docker client configuration succeeded on retry after a transient local DNS failure. Image inspection confirmed Linux/amd64, user `node`, and OCI version `0.4.0-rc.1`. The CLI reported the same version.
+- The three deployment files were downloaded from the public tag into an empty directory and matched their tagged versions byte for byte. `docker compose config --quiet`, `docker compose pull reporter`, and the Compose lifecycle smoke passed with the published image, fixture data and an isolated named volume. The smoke checked the configuration, database health, backup and persistence after container recreation.
+- GitHub's latest stable release remained `v0.3.2`. GHCR `latest` kept its pre-publication digest `sha256:902fbadc89203319d413b39b05e6cf7fc2d554cc7b24fbe4afc560e57b21db15`.
