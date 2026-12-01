@@ -374,3 +374,41 @@ test("rollover during the index create cleans only retired cards and reuses the 
   assert.match(ctx.index().embeds[0].title, /0\/10/);
   assert.equal(ctx.server.messages.has(old.id), false);
 });
+
+test("rollover on an in-flight Chase index edit clears old cards, prices and pending selections", async t => {
+  const ctx = setup(t, true);
+  ctx.run("!poe chase add Affordable Rune");
+  await ctx.refresh();
+  const originalIndex = ctx.index().id;
+  assert.match(ctx.run("!poe chase add Example Bow").embeds[0].description, /Two Sockets.*Three Sockets/s);
+  ctx.at(start + HOUR);
+  const {promise: started, resolve: startEdit} = Promise.withResolvers<void>();
+  const {promise: proceed, resolve: finishEdit} = Promise.withResolvers<void>();
+  ctx.server.state.before = async (method, path) => {
+    if (method === "PATCH" && path === `${root}/${originalIndex}`) {
+      startEdit();
+      await proceed;
+    }
+  };
+  const pass = ctx.refresh();
+  await started;
+  const next = ctx.store.recordDiscovery(ctx.league, {id: "New League", name: "New League"}, null,
+    poll("leagues", "discovery", ctx.now()));
+  ctx.chase.leagueChanged();
+  assert.equal(ctx.analytics.item(JSON.stringify(["exchange", "Runes", "affordable-rune", null, null]), ctx.now()), null);
+  assert.match(ctx.run("!poe select 1").content, /No matching pending/);
+  sample(ctx.store, next, "Runes", "exchange", ctx.now(), [{...affordable, price: 7}]);
+  const itemKey = JSON.stringify(["exchange", "Runes", "affordable-rune", null, null]);
+  assert.equal(ctx.analytics.item(itemKey, ctx.now()).current.divine, 7);
+  assert.equal(ctx.analytics.item(itemKey, ctx.now()).change24h, null);
+  finishEdit();
+  assert.equal(await pass, true);
+  ctx.server.state.before = undefined;
+  ctx.restart();
+  assert.equal(await ctx.refresh(), false);
+  assert.equal(ctx.server.messages.size, 1);
+  assert.equal(ctx.index().id, originalIndex);
+  assert.ok(ctx.index().pinned);
+  assert.equal(ctx.index().embeds[0].title, "Chase Items · 0/10");
+  assert.match(ctx.index().embeds[0].footer.text, /New League/);
+});

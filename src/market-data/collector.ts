@@ -79,6 +79,7 @@ export class MarketCollector {
     private readonly sources: readonly MarketSource[] = marketSources,
     private readonly clock: () => number = Date.now,
     private readonly log: (entry: object) => void = (entry) => console.log(JSON.stringify(entry)),
+    private readonly leagueChanged?: () => void,
   ) {}
 
   async collect(hour: number, signal: AbortSignal): Promise<void> {
@@ -124,9 +125,15 @@ export class MarketCollector {
     const startAt = selected ? this.starts.get(selected.id) ?? null : null;
     const league = this.store.recordDiscovery(known, selected, startAt, health);
     this.reportHealth(health, previous, league);
-    if (league && league.generation !== known?.generation)
+    if (league && league.generation !== known?.generation) {
       this.log({ component: "market-data", league: league.id, generation: league.generation,
         previousLeague: known?.id ?? null, startAt: league.startAt });
+      if (known) {
+        const checkpoint = this.store.truncateWalAfterRollover();
+        this.log({ component: "market-data", operation: "rollover_checkpoint", league: league.id, checkpoint });
+      }
+      this.leagueChanged?.();
+    }
     return league;
   }
 

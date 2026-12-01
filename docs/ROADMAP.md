@@ -1,6 +1,6 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: M1–M6 complete, M7 implemented with live launch calibration pending, M9–M10 planned, M8 deferred.
+Status: M1–M6 complete, M7 implemented with live launch calibration pending, M9 implemented with the storage gate blocked, M10 planned, M8 deferred.
 Scope authority: [specification](SPECIFICATION.md). Repository rules: [AGENTS.md](../AGENTS.md).
 
 ## Delivery strategy
@@ -19,7 +19,7 @@ The planned 0.4.0 release requires M1–M7, M9 and M10. A required production be
 | M6 | Chase Items | M5, M3 | Complete |
 | M7 | Market Alerts | M2, M3, M6 | Implemented, live calibration pending |
 | M8 | [Mechanic Activity](#m8--mechanic-activity) | M1, M2, M7 | Deferred beyond 0.4.0 |
-| M9 | Lifecycle & Retention | M4–M7 | Planned |
+| M9 | Lifecycle & Retention | M4–M7 | Implemented, physical storage gate blocked |
 | M10 | Release | M1–M7, M9 | Planned |
 
 Dependencies indicate functional prerequisites, not permission to delay safety-critical behavior. Design idempotency, timestamps, league isolation, configuration validation and message ownership into the first relevant milestone; M9 hardens and integrates their lifecycle behavior rather than introducing them for the first time.
@@ -41,25 +41,9 @@ Confirmed currency-rate and item-price alerts, Warmup in Daily and Alerts, and d
 
 **Goal:** bounded storage and consistent application/message state through restarts, outages and league changes.
 
-**Release blocker:** physical reclamation of Fluxer PNGs remains unverified. The [M6 probe](verification/2026-12-01-chase.md) verified replacement and status edits on the message.
+The retention and rollover coordinator, command cleanup journal, and diagnostics are implemented. The [M9 verification record](verification/2026-12-01-lifecycle-retention.md) tracks local acceptance and storage evidence.
 
-### Work
-
-- Implement hourly bot-owned message retention: Daily/Alerts 72h, Market 24h; active Chase/index unlimited. Use durable ownership journal and expiry timestamps; preserve unrelated posts. Retry transient errors; confirmed 404 means already absent.
-- Delete completed `!poe` commands in `#market` under the [command cleanup rules](SPECIFICATION.md#10-fluxer-integration-and-message-retention). Test complete, partial, and ambiguous replies and channel isolation.
-- Integrate full automatic league rollover: safely invalidate old collection/publication state, erase prior catalog/history/alert state/watchlist, delete old Daily/Alerts/Chase cards and reset pinned index. Keep deployment settings. Market responses expire normally. Maintain minimal durable cleanup IDs during outages; do not keep old price history.
-- Harden reconciliation across interrupted cleanup, startup, manual message deletion and concurrent commands. Document SQLite disk reclamation behavior and validate actual footprint after reset.
-- Execute physical attachment cleanup gate from specification on representative self-hosted server. Create one card, record storage baseline and IDs, replace PNG 100 times, inspect original objects/bytes after supported GC delay, then delete card and verify final cleanup. Include Market retention deletion. Record server version/backend/cache/GC behavior. If PATCH leaks, test supported explicit attachment deletion and safe failure ordering. Obtain approval for any change to hourly graph refresh.
-- Add operational diagnostic commands/health output for DB, pending cleanup, delivery, league, sources and attachment lifecycle.
-
-### Tests and acceptance
-
-- TTL boundaries, configurable retention, owner/active-card protection, transient failure, confirmed already-missing, partial cleanup restart, unrelated/user message preservation.
-- Simulated rollover during collection, refresh, pending send, pending selection and Fluxer outage. No old prices in new reports, no old Chase entries, no stale alerts or duplicate index; cleanup recovers when transport returns.
-- Benchmark/inspect disk behavior on representative data. Verify physical PNG reclamation independently of message rendering; document remaining thumbnail/cache behavior and recovery.
-- **Hard gate:** if storage cannot be inspected or cleanup is unsafe, mark M9 blocked, report exact limitation, do not release hourly PNG replacement as proven safe. A mock HTTP deletion response is not proof of disk reclamation.
-
-**Deliverables:** retention/rollover coordinator, cleanup journal, diagnostics, lifecycle tests, physical-storage test report.
+**Remaining hard gate:** on Fluxer build `2026.1130.3209`, 100 superseded Chase PNGs remained on disk after their message was deleted. Explicit deletion of one detached attachment returned HTTP 404. Collect the delayed filesystem and cache observations and verify a supported cleanup sequence with safe failure ordering. Obtain approval for any change to hourly graph refresh. M9 and the release remain blocked until the physical PNG lifecycle is verified.
 
 ## M10 — Release
 

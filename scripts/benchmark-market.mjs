@@ -108,17 +108,30 @@ try {
       poll("leagues", "discovery", lastHour + 1));
     const resetMs = performance.now() - resetStart;
     const walAfterReset = bytes(path + "-wal");
-    store.checkpoint();
+    const resetCheckpoint = store.truncateWalAfterRollover();
+    const walAfterCheckpoint = bytes(path + "-wal");
+    const databaseAfterReset = bytes(path);
     const freePages = inspect.prepare("PRAGMA freelist_count").get().freelist_count;
     const pages = inspect.prepare("PRAGMA page_count").get().page_count;
     const remaining = inspect.prepare("SELECT count(*) AS n FROM observations").get().n;
     if (remaining !== 0) throw Error("Rollover did not clear the observations");
+    const next = store.currentLeague();
+    for (const overview of overviews) {
+      const { type, family } = overview.source;
+      store.recordOverview(next, poll(type, family, lastHour + 1), overview);
+    }
+    store.checkpoint();
+    const databaseAfterRefill = bytes(path);
+    const refillPages = inspect.prepare("PRAGMA freelist_count").get().freelist_count;
+    if (databaseAfterRefill > databaseAfterReset || refillPages >= freePages)
+      throw Error("Next league data did not reuse the previous league's allocated SQLite pages");
 
     console.log(JSON.stringify({
       days, items, hours, observations: rows, loadSeconds: +(loadMs / 1000).toFixed(1),
       databaseBytes: dbBytes, walBeforeCheckpoint, peakObservedWal, checkpoint,
       hourlyQuery: hourQuery, fullItemHistoryQuery: historyQuery,
-      rollover: { seconds: +(resetMs / 1000).toFixed(2), freePages, pages, walAfterReset },
+      rollover: { seconds: +(resetMs / 1000).toFixed(2), freePages, pages, walAfterReset,
+        resetCheckpoint, walAfterCheckpoint, databaseAfterReset, databaseAfterRefill, refillPages },
     }, null, 2));
   } finally {
     inspect.close();

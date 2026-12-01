@@ -355,7 +355,8 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
     removeAlertTables(old);
     old.exec(`DROP INDEX chase_active_slot; DROP INDEX chase_retired_order;
       DROP TABLE chase_cleanup_cursor; DROP TABLE chase_projections; DROP TABLE chase_entries;
-      DROP TABLE daily_run; DROP TABLE fluxer_delivery; PRAGMA user_version = 1;
+      DROP TABLE daily_run; DROP TABLE fluxer_delivery;
+      PRAGMA user_version = 1;
       INSERT INTO current_league (singleton, id, name, generation, selectedAt) VALUES (1, 'Old', 'Old', 1, ${now});`);
     old.close();
     store = new MarketStore(path, true);
@@ -368,7 +369,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
       assert.equal(store.delivery.get(api, bot, "missing"), null);
     } finally { store.close(); }
     const db = new DatabaseSync(path, {readOnly: true});
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 5);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 6);
     db.close();
   } finally {
     await rm(dir, {recursive: true, force: true});
@@ -491,23 +492,49 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
   const market = new MarketCommands(new MarketAnalytics(store, marketSettings),
     { ...marketSettings.daily, analytics: marketSettings.analytics });
   let postCount = 0;
+  const deletedRequests: string[] = [];
   const results: string[] = [];
   const rest = new FluxerRest(api, token, {fetch: async (url, init) => {
-    if (String(url).endsWith("/gateway/bot"))
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/gateway/bot"))
       return response({url: "wss://fluxer.example/gateway"}, 200, {"x-fluxer-version": version});
+    if (init?.method === "GET" && path === `/api/v1/guilds/${guild}`)
+      return response({id: guild, owner_id: "999", permissions: "74752"});
+    if (init?.method === "GET" && path === `/api/v1/channels/${channel}`)
+      return response({id: channel, guild_id: guild, type: 0, permission_overwrites: []});
+    if (init?.method === "GET" && path === `/api/v1/guilds/${guild}/members/${bot}`)
+      return response({user: {id: bot}, roles: []});
+    if (init?.method === "GET" && path.startsWith(`/api/v1/channels/${channel}/messages/`)) {
+      const id = path.split("/").at(-1)!;
+      const content = id === "112" ? "!poe rates"
+        : id === "106" ? "!poe help" : "!poe price Affordable Rune";
+      return response({id, channel_id: channel, type: 0, author: {id: owner}, content});
+    }
+    if (init?.method === "DELETE" && path.startsWith(`/api/v1/channels/${channel}/messages/`)) {
+      deletedRequests.push(path.split("/").at(-1)!);
+      return new Response(null, {status: 204});
+    }
     assert.equal(init?.method, "POST");
-    assert.equal(new URL(String(url)).pathname, `/api/v1/channels/${channel}/messages`);
+    assert.equal(path, `/api/v1/channels/${channel}/messages`);
     postCount++;
     const payload = rawBody(init);
     if (postCount === 1) {
       assert.match(payload.embeds[0].description, /!poe help/);
       return response(sentWire(payload));
     }
-    assert.equal(payload.embeds[0].title, "Affordable Rune");
-    assert.equal(payload.embeds[0].image.url, "attachment://market-history.png");
-    assert.deepEqual(payload.allowed_mentions.parse, []);
-    assert.equal((init!.body as FormData).get("files[0]")?.type, "image/png");
-    return response(sentWire(payload, "108"));
+    if (postCount === 2) {
+      assert.equal(payload.embeds[0].title, "Affordable Rune");
+      assert.equal(payload.embeds[0].image.url, "attachment://market-history.png");
+      assert.deepEqual(payload.allowed_mentions.parse, []);
+      assert.equal((init!.body as FormData).get("files[0]")?.type, "image/png");
+      return response(sentWire(payload, "108"));
+    }
+    if (postCount === 3) {
+      assert.match(payload.content, /Unknown Market command/);
+      return response(sentWire(payload, "109"));
+    }
+    assert.match(payload.embeds[0].description, /!poe help/);
+    return response(sentWire(payload, "113"));
   }});
   const originalSocket = globalThis.WebSocket;
   let socket: MockSocket | undefined;
@@ -515,7 +542,8 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
     constructor() { super(); socket = this; }
   } as unknown as typeof WebSocket;
   const botWorker = runFluxer(config, store.delivery, () => {}, controller.signal, rest, {
-    market, onHelp: (_, id) => results.push(id),
+    market, onHelp: (_, id) => results.push(id), commandCleanup: store.commandCleanup,
+    leagueGeneration: () => store.currentLeague()?.generation ?? null,
   });
   try {
     await turn();
@@ -531,9 +559,15 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
     socket.dispatch(5, "MESSAGE_CREATE", {...price, channel_id: "109"});
     socket.dispatch(6, "MESSAGE_CREATE", price);
     socket.dispatch(7, "MESSAGE_CREATE", price);
+    const unknown = {...message, id: "110", content: "!poe madeup"};
+    socket.dispatch(8, "MESSAGE_CREATE", unknown);
+    socket.dispatch(9, "MESSAGE_CREATE", {...unknown, channel_id: "109", id: "111"});
+    socket.dispatch(10, "MESSAGE_CREATE", {...message, id: "112", content: "!poe"});
     await turn();
-    assert.equal(postCount, 2);
+    assert.equal(postCount, 4);
     assert.deepEqual(results, [remoteId, remoteId]);
+    assert.deepEqual(deletedRequests, ["106", "107"]);
+    assert.deepEqual(store.commandCleanup.status(), {inFlight: 0, complete: 0, deleted: 2, skipped: 1});
     const receipt = store.delivery.get(api, bot, `market/${channel}/107`);
     assert.equal(receipt?.message, "108");
     assert.equal(receipt?.channel, channel);
@@ -541,6 +575,133 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
   } finally {
     controller.abort();
     await botWorker;
+    globalThis.WebSocket = originalSocket;
+    store.close();
+  }
+});
+
+test("command cleanup waits for every multipart receipt, reconciles ambiguity after restart, and scopes its delete", async () => {
+  const config = fluxerConfig({FLUXER_API_URL: api, FLUXER_BOT_TOKEN: token,
+    FLUXER_GUILD_ID: guild, FLUXER_MARKET_CHANNEL_ID: channel});
+  const store = new MarketStore(":memory:");
+  const originalSocket = globalThis.WebSocket;
+  const makeMessage = (id: string) => ({id, guild_id: guild, channel_id: channel, type: 0,
+    author: {id: owner}, content: "!poe movers currency", timestamp: new Date().toISOString()});
+  let secondPayload: Record<string, unknown> | undefined;
+  let history: unknown[] = [];
+  let posts = 0;
+  let generation = 1;
+  const deletions: string[] = [];
+  let marketRuns = 0;
+  const market = {run() { marketRuns++; return [{content: "first part"}, {content: "second part"}]; }} as unknown as MarketCommands;
+  const controller = new AbortController();
+  const controllers = [controller];
+  const workers: Promise<void>[] = [];
+  let socket: MockSocket;
+  globalThis.WebSocket = class extends MockSocket {
+    constructor() { super(); socket = this; }
+  } as unknown as typeof WebSocket;
+  const rest = new FluxerRest(api, token, {wait: async () => {}, fetch: async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/gateway/bot"))
+      return response({url: "wss://fluxer.example/gateway"}, 200, {"x-fluxer-version": version});
+    if (init?.method === "GET" && path === `/api/v1/guilds/${guild}`)
+      return response({id: guild, owner_id: "999", permissions: "74752"});
+    if (init?.method === "GET" && path === `/api/v1/channels/${channel}`)
+      return response({id: channel, guild_id: guild, type: 0, permission_overwrites: []});
+    if (init?.method === "GET" && path === `/api/v1/guilds/${guild}/members/${bot}`)
+      return response({user: {id: bot}, roles: []});
+    if (init?.method === "GET" && path.startsWith(`/api/v1/channels/${channel}/messages/`)) {
+      const {guild_id: _guildId, ...message} = makeMessage(path.split("/").at(-1)!);
+      return response(message);
+    }
+    if (init?.method === "GET" && path === `/api/v1/channels/${channel}/messages`)
+      return response(history);
+    if (init?.method === "DELETE" && path.startsWith(`/api/v1/channels/${channel}/messages/`)) {
+      deletions.push(path.split("/").at(-1)!);
+      return new Response(null, {status: 204});
+    }
+    assert.equal(init?.method, "POST");
+    const payload = rawBody(init);
+    posts++;
+    if (posts === 1) return response(sentWire(payload, "201"));
+    if (posts === 3) {
+      generation++;
+      return response(sentWire(payload, "203"));
+    }
+    secondPayload = payload;
+    throw new Error("network disconnected after POST attempt");
+  }});
+  const start = () => {
+    const worker = runFluxer(config, store.delivery, () => {}, controller.signal, rest, {
+      market, commandCleanup: store.commandCleanup, leagueGeneration: () => generation,
+    });
+    workers.push(worker);
+    return worker;
+  };
+  try {
+    const firstWorker = start();
+    await turn();
+    socket.emit(hello);
+    socket.dispatch(1, "READY", ready);
+    await turn();
+    socket.dispatch(2, "MESSAGE_CREATE", makeMessage("301"));
+    await setTimeout(30);
+    assert.equal(marketRuns, 1);
+    assert.equal(store.delivery.get(api, bot, `market/${channel}/301`)?.state, "sent");
+    assert.equal(store.delivery.get(api, bot, `market/${channel}/301/2`)?.state, "unknown");
+    assert.deepEqual(store.commandCleanup.status(), {inFlight: 1, complete: 0, deleted: 0, skipped: 0});
+    assert.deepEqual(deletions, []);
+    controller.abort();
+    await firstWorker;
+
+    const resumed = new AbortController();
+    controllers.push(resumed);
+    const secondWorker = runFluxer(config, store.delivery, () => {}, resumed.signal, rest, {
+      market, commandCleanup: store.commandCleanup, leagueGeneration: () => generation,
+    });
+    workers.push(secondWorker);
+    await turn();
+    socket.emit(hello);
+    socket.dispatch(1, "READY", ready);
+    await turn();
+    socket.dispatch(2, "MESSAGE_CREATE", makeMessage("301"));
+    await turn();
+    assert.equal(marketRuns, 1, "Gateway replay must not execute the command again");
+    assert.deepEqual(deletions, [], "an unknown second part must preserve the command");
+    assert.deepEqual(store.commandCleanup.status(), {inFlight: 1, complete: 0, deleted: 0, skipped: 0});
+    assert.ok(secondPayload);
+
+    history = [sentWire(secondPayload!, "202")];
+    await new OwnedMessages(store.delivery, rest, bot, guild, channel, null, () => Date.now() + 60_001)
+      .reconcile(new AbortController().signal);
+    resumed.abort();
+    await secondWorker;
+
+    const recovered = new AbortController();
+    controllers.push(recovered);
+    // A restart after reconciliation reads the durable sent receipts and retries cleanup.
+    const recoveredWorker = runFluxer(config, store.delivery, () => {}, recovered.signal, rest, {
+      market, commandCleanup: store.commandCleanup, leagueGeneration: () => generation,
+    });
+    workers.push(recoveredWorker);
+    await turn();
+    socket.emit(hello);
+    socket.dispatch(1, "READY", ready);
+    await turn();
+    assert.deepEqual(deletions, ["301"]);
+    assert.deepEqual(store.commandCleanup.status(), {inFlight: 0, complete: 0, deleted: 1, skipped: 0});
+    socket.dispatch(2, "MESSAGE_CREATE", makeMessage("302"));
+    await turn();
+    assert.equal(posts, 3, "A league change after part one prevents the next POST");
+    assert.equal(store.delivery.get(api, bot, `market/${channel}/302`)?.state, "sent");
+    assert.equal(store.delivery.get(api, bot, `market/${channel}/302/2`), null);
+    assert.deepEqual(deletions, ["301"], "An incomplete response preserves the command");
+    recovered.abort();
+    await recoveredWorker;
+  } finally {
+    for (const active of controllers) active.abort();
+    await Promise.allSettled(workers);
     globalThis.WebSocket = originalSocket;
     store.close();
   }

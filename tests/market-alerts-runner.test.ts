@@ -206,7 +206,7 @@ test("Early Economy skips a Launch rise and sends one bounded message for a newl
     [["launch", 0, 0], ["early", 0, 0], ["early", 0, 0], ["early", 12, 0], ["early", 12, 12]]);
 });
 
-test("schema v4 keeps selected league, Chase and delivery ownership when upgraded to v5", async () => {
+test("schema v4 keeps selected league, Chase and delivery ownership when upgraded to v6", async () => {
   const dir = await mkdtemp(join(tmpdir(), "reporter-alert-schema-"));
   const path = join(dir, "market.sqlite");
   const now = Date.UTC(2026, 11, 1);
@@ -228,7 +228,7 @@ test("schema v4 keeps selected league, Chase and delivery ownership when upgrade
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 5);
+      assert.equal(store.status().schemaVersion, 6);
       assert.deepEqual(store.currentLeague(), league);
       assert.deepEqual(store.chase.list().map(entry => ({...entry})), [tracked.entry]);
       assert.equal(store.delivery.get(target.instance, bot, "chase/card/old")?.state, "pending");

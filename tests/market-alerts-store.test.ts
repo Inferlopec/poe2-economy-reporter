@@ -161,6 +161,22 @@ test("active cooldown survives quota-day pruning across midnight", () => {
   } finally { db.close(); }
 });
 
+test("hourly maintenance clears a settled prior-day Alert reservation without losing delivery ownership", () => {
+  const {db, store, journal} = open();
+  try {
+    confirm(store);
+    const intent = reserve(store);
+    assert.equal(intent.state, "reserved");
+    journalAttempt(journal, intent.key, 1100, "sent");
+    const settledAt = 1200 + 6 * 60 * 60_000;
+    store.expireReservations(settledAt, day);
+    assert.equal(db.prepare("SELECT count(*) AS count FROM alert_reservations").get().count, 1);
+    store.expireReservations(settledAt, "2026-12-02");
+    assert.equal(db.prepare("SELECT count(*) AS count FROM alert_reservations").get().count, 0);
+    assert.equal(journal.get(target.instance, target.bot, intent.key)?.state, "sent");
+  } finally { db.close(); }
+});
+
 test("independent type budgets may use ten slots when configured", () => {
   const {db, store, journal} = open();
   try {

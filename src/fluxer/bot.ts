@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { object, snowflake } from "./config.js";
 import type { FluxerConfig } from "./config.js";
 import type { DeliveryJournal } from "./journal.js";
@@ -7,7 +8,10 @@ import type { FluxerLog } from "./gateway.js";
 import { messageLink } from "./message.js";
 import { marketHelp, parseMarketCommand } from "../market-commands/commands.js";
 import type { MarketCommands } from "../market-commands/commands.js";
-import { FluxerRest, fluxerFailure } from "./rest.js";
+import { FluxerError, FluxerRest, fluxerFailure } from "./rest.js";
+import { canManageMessages, canReadHistory } from "./permissions.js";
+import { CommandCleanupStore } from "./command-cleanup.js";
+import type { CommandCleanupRow } from "./command-cleanup.js";
 
 const responseLifetime = 5 * 60_000;
 
@@ -24,6 +28,82 @@ function commandRequest(
   return parsed ? { ...parsed, id: message.id, user: author.id } : null;
 }
 
+function recognizedCommand(command: string, args: string): boolean {
+  if (["", "help", "rates", "price", "history", "top", "movers", "select"].includes(command)) return true;
+  return command === "chase" && ["add", "remove", "list"].includes(args.split(" ")[0]?.toLowerCase() ?? "");
+}
+
+function commandDigest(command: string, args: string): string {
+  return createHash("sha256").update(JSON.stringify([command, args])).digest("hex");
+}
+
+function commandReceipts(owned: OwnedMessages, plan: CommandCleanupRow): "complete" | "uncertain" | "incomplete" {
+  let unknown = false;
+  for (let part = 0; part < plan.intendedParts; part++) {
+    const row = owned.get(part === 0 ? plan.baseKey : `${plan.baseKey}/${part + 1}`);
+    if (!row || row.state === "pending") return "incomplete";
+    if (row.state === "unknown") unknown = true;
+  }
+  return unknown ? "uncertain" : "complete";
+}
+
+async function deleteCommand(
+  rest: FluxerRest, cleanup: CommandCleanupStore, plan: CommandCleanupRow, signal: AbortSignal,
+) {
+  if (plan.state !== "complete") return false;
+  if (!(await canManageMessages(rest, plan.guild, plan.channel, plan.bot, signal))) {
+    cleanup.checked(plan, Date.now());
+    return false;
+  }
+  const path = `/channels/${plan.channel}/messages/${plan.requestId}`;
+  const getTarget = async (): Promise<Record<string, unknown> | null> => {
+    try { return object((await rest.request("GET", path, signal, {channel: plan.channel})).data); }
+    catch (error) {
+      if (error instanceof FluxerError && error.status === 404 && error.code === "UNKNOWN_MESSAGE") return null;
+      throw error;
+    }
+  };
+  const confirmAbsent = async () => {
+    if (!(await canReadHistory(rest, plan.guild, plan.channel, plan.bot, signal))) {
+      cleanup.checked(plan, Date.now());
+      return false;
+    }
+    for (let check = 0; check < 2; check++) if (await getTarget()) {
+      cleanup.checked(plan, Date.now());
+      return false;
+    }
+    cleanup.markDeleted(plan);
+    return true;
+  };
+  try {
+    const target = await getTarget();
+    if (!target) return await confirmAbsent();
+    if (target.id !== plan.requestId || target.channel_id !== plan.channel ||
+        object(target.author).id !== plan.authorId ||
+        (target.guild_id != null && target.guild_id !== plan.guild) ||
+        (target.type !== 0 && target.type !== 19) || target.webhook_id != null) {
+      cleanup.markSkipped(plan);
+      return false;
+    }
+    const parsed = typeof target.content === "string" ? parseMarketCommand(target.content) : null;
+    if (!parsed || commandDigest(parsed.command, parsed.args) !== plan.commandDigest) {
+      cleanup.markSkipped(plan);
+      return false;
+    }
+    await rest.request("DELETE", path, signal, {channel: plan.channel});
+    cleanup.markDeleted(plan);
+    return true;
+  } catch (error) {
+    if (!(error instanceof FluxerError && error.status === 404 && error.code === "UNKNOWN_MESSAGE")) {
+      cleanup.checked(plan, Date.now());
+      throw error;
+    }
+  }
+  // A user message is outside the bot ownership journal. Confirm effective history and
+  // repeat the exact lookup before treating Fluxer's ambiguous 404 as already gone.
+  return await confirmAbsent();
+}
+
 export function helpCommand(
   message: Record<string, unknown>, config: Pick<FluxerConfig, "guild" | "channel">, bot: string,
 ): string | null {
@@ -34,18 +114,57 @@ export function helpCommand(
 export async function runFluxer(
   config: FluxerConfig, journal: DeliveryJournal, log: FluxerLog, signal: AbortSignal,
   rest = new FluxerRest(config.apiURL, config.token),
-  options: {market?: MarketCommands; onHelp?: (id: string, response: string) => void} = {},
+  options: {market?: MarketCommands; onHelp?: (id: string, response: string) => void;
+    commandCleanup?: CommandCleanupStore; leagueGeneration?: () => number | null} = {},
 ) {
   let messages: OwnedMessages | undefined;
   let nonceVersion: string | null = null;
   let lastReconcile: Promise<void> | undefined;
+  const cleanupBusy = new Set<string>();
+  const checkCommandCleanup = async (owned: OwnedMessages, currentKey?: string) => {
+    const cleanup = options.commandCleanup;
+    if (!cleanup || signal.aborted) return;
+    const active = currentKey ? [cleanup.get(rest.apiURL, owned.bot, config.channel, currentKey)]
+      : cleanup.inFlight(rest.apiURL, owned.bot, config.guild, config.channel);
+    const now = Date.now();
+    for (const plan of active) {
+      if (!plan || plan.state !== "in_flight") continue;
+      const state = commandReceipts(owned, plan);
+      if (state === "complete") cleanup.markComplete(plan);
+      else if (state === "incomplete" && now >= plan.expiresAt) cleanup.discard(plan);
+      else cleanup.checked(plan, now);
+    }
+    const completed = currentKey ? [cleanup.get(rest.apiURL, owned.bot, config.channel, currentKey)]
+      .filter((plan): plan is CommandCleanupRow => plan?.state === "complete")
+      : cleanup.completed(rest.apiURL, owned.bot, config.guild, config.channel, 10);
+    for (const plan of completed) {
+      if (signal.aborted) break;
+      const key = plan.baseKey;
+      if (cleanupBusy.has(key)) continue;
+      cleanupBusy.add(key);
+      try { await deleteCommand(rest, cleanup, plan, signal); }
+      catch (error) {
+        if (!signal.aborted) log({component: "fluxer_command_cleanup", status: "degraded",
+          channel: config.channel, request: plan.requestId, reason: fluxerFailure(error)});
+      } finally { cleanupBusy.delete(key); }
+    }
+    cleanup.pruneDeleted(Date.now() - 24 * 60 * 60_000, 100);
+  };
   const reconcile = () => {
     if (!messages || lastReconcile || signal.aborted) return;
-    lastReconcile = messages.reconcile(signal).then(recovered => {
-      if (recovered) log({component: "fluxer_delivery", status: "reconciled", channel: config.channel, recovered});
-    }).catch(error => {
-      if (!signal.aborted) log({component: "fluxer_delivery", status: "degraded", reason: fluxerFailure(error),
-        channel: config.channel});
+    const owned = messages;
+    lastReconcile = (async () => {
+      try {
+        const recovered = await owned.reconcile(signal);
+        if (recovered) log({component: "fluxer_delivery", status: "reconciled", channel: config.channel, recovered});
+      } catch (error) {
+        if (!signal.aborted) log({component: "fluxer_delivery", status: "degraded", reason: fluxerFailure(error),
+          channel: config.channel});
+      }
+      await checkCommandCleanup(owned);
+    })().catch(error => {
+      if (!signal.aborted) log({component: "fluxer_command_cleanup", status: "degraded",
+        channel: config.channel, reason: fluxerFailure(error)});
     }).finally(() => { lastReconcile = undefined; });
   };
   const gateway = new FluxerGateway(rest, {
@@ -71,6 +190,17 @@ export async function runFluxer(
       const now = Date.now();
       if (!Number.isFinite(timestamp) || timestamp > now + 60_000 || timestamp + responseLifetime <= now) return;
       const key = `${help ? "help" : "market"}/${config.channel}/${id}`;
+      const cleanupStore = options.commandCleanup;
+      const cleanupEligible = Boolean(cleanupStore && recognizedCommand(command, args));
+      const previousPlan = cleanupEligible ? cleanupStore!.get(rest.apiURL, bot, config.channel, key) : null;
+      if (previousPlan) {
+        const firstReceipt = owned.get(key);
+        if (help && firstReceipt?.state === "sent" && firstReceipt.message) options.onHelp?.(id, firstReceipt.message);
+        try { await checkCommandCleanup(owned, key); }
+        catch (error) { if (!signal.aborted) log({component: "fluxer_command_cleanup", status: "degraded",
+          channel: config.channel, request: id, reason: fluxerFailure(error)}); }
+        return;
+      }
       const loggedCommand = ["help", "rates", "price", "history", "top", "movers", "chase", "select"].includes(command)
         ? command : "unknown";
       try {
@@ -80,15 +210,22 @@ export async function runFluxer(
           return;
         }
         const responses = options.market?.run(command, args, { user, channel: config.channel, now }) ?? [marketHelp];
+        const generation = options.leagueGeneration?.() ?? null;
+        if (cleanupEligible && responses.length <= 20) cleanupStore!.reserve({instance: rest.apiURL, bot,
+          guild: config.guild, channel: config.channel, baseKey: key, requestId: id, authorId: user,
+          commandDigest: commandDigest(command, args),
+          intendedParts: responses.length, createdAt: now, expiresAt: timestamp + responseLifetime});
         for (const [part, response] of responses.entries()) {
-          if (signal.aborted) break;
+          if (signal.aborted || (options.leagueGeneration && options.leagueGeneration() !== generation)) break;
           const row = await owned.send(part === 0 ? key : `${key}/${part + 1}`, response,
-            timestamp + responseLifetime, signal);
+            timestamp + responseLifetime, signal,
+            options.leagueGeneration ? () => !signal.aborted && options.leagueGeneration!() === generation : undefined);
           if (row.state !== "sent" || !row.message) break;
           log({component: "fluxer_command", status: "sent", command: loggedCommand, channel: config.channel, request: id,
             message: row.message, link: messageLink(config.webURL, config.guild, config.channel, row.message)});
           if (help) options.onHelp?.(id, row.message);
         }
+        await checkCommandCleanup(owned, key);
       } catch (error) {
         if (!signal.aborted) log({component: "fluxer_command", status: "degraded", command: loggedCommand,
           channel: config.channel, request: id, reason: fluxerFailure(error)});

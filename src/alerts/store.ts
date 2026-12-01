@@ -307,6 +307,10 @@ export class AlertStore {
       latestDay: latestDay.day, latestDayCount: quota.count};
   }
 
+  expireReservations(now: number, localDay: string): void {
+    this.transaction(() => this.prune(now, localDay));
+  }
+
   private lockUntil(lock: LockRow): number {
     if (lock.state === "sent" || lock.state === "deleted")
       return (lock.deliveredAt ?? Number.MAX_SAFE_INTEGER) + lock.cooldownMs;

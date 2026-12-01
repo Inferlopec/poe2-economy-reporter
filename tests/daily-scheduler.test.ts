@@ -259,7 +259,7 @@ test("rollover during nonce version discovery prevents the old-league POST", asy
       () => {}, () => start);
     await runner.tick(signal);
     assert.equal(store.currentLeague()?.id, "new");
-    assert.equal(store.delivery.get(target.instance, bot, `daily/${date}/1`)?.state, "pending");
+    assert.equal(store.delivery.get(target.instance, bot, `daily/${date}/1`), null);
     assert.equal(store.delivery.get(target.instance, bot, `daily/${date}/2`), null);
     assert.equal(store.daily.latest()?.payload, null);
   } finally { store.close(); }
@@ -284,7 +284,7 @@ test("schema v2 upgrades without changing existing ownership rows", async () => 
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 5);
+      assert.equal(store.status().schemaVersion, 6);
       assert.equal(store.delivery.get(target.instance, bot, "help/100/120")?.state, "pending");
       assert.equal(store.daily.latest(), null);
     } finally { store.close(); }

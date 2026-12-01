@@ -54,6 +54,12 @@ daily:
 chase:
   max_items: 10
 
+retention:
+  daily_hours: 72
+  alerts_hours: 72
+  market_hours: 24
+  cleanup_interval_minutes: 60
+
 alerts:
   enabled: true
   daily_budgets: {currency_rate: 3, item_price: 5, mechanic_activity: 2}

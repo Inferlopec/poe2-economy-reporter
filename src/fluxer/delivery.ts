@@ -105,7 +105,7 @@ export class OwnedMessages {
     this.busy.add(key);
     try {
       const version = this.nonceVersion ? (await this.rest.gateway(signal)).version : null;
-      if ((retry && version !== this.nonceVersion) || isEligible?.() === false) return this.get(key)!;
+      if ((retry && version !== this.nonceVersion) || isEligible?.() === false) return this.get(key) ?? row;
       let claimed = false;
       let attempted = false;
       try {
@@ -124,7 +124,7 @@ export class OwnedMessages {
         const sent = this.verify(readMessage(response.data, this.channel), row);
         this.journal.sent(instance, this.bot, key, sent.id, sent.createdAt);
       } catch (error) {
-        if (error instanceof FluxerError && error.code === "delivery_claim_unavailable") return this.get(key)!;
+        if (error instanceof FluxerError && error.code === "delivery_claim_unavailable") return this.get(key) ?? row;
         if (claimed && !attempted) this.journal.rejected(instance, this.bot, key);
         throw error;
       }
@@ -206,7 +206,7 @@ export class OwnedMessages {
   }
 
   async edit(key: string, message: Message, signal: AbortSignal,
-    retained?: RemoteMessage): Promise<RemoteMessage> {
+    retained?: RemoteMessage, isEligible?: () => boolean): Promise<RemoteMessage> {
     const row = this.owned(key);
     validateMessage(message);
     let projection = message;
@@ -227,7 +227,9 @@ export class OwnedMessages {
     }
     const body = messageBody(withMarker(projection, marker(row.nonce)), true, undefined, attachment);
     const {data} = await this.rest.request("PATCH", `${this.root}/${row.message}`, signal,
-      {channel: this.channel, body});
+      {channel: this.channel, body, onAttempt: () => {
+        if (isEligible?.() === false) throw new FluxerError(null, "delivery_cancelled");
+      }});
     return this.verify(readMessage(data, this.channel), row);
   }
 
@@ -238,13 +240,15 @@ export class OwnedMessages {
     return this.journal.discard(this.rest.apiURL, this.bot, key);
   }
 
-  async pin(key: string, pinned: boolean, signal: AbortSignal): Promise<void> {
+  async pin(key: string, pinned: boolean, signal: AbortSignal, isEligible?: () => boolean): Promise<void> {
     const row = this.owned(key);
     const current = await this.presence(key, signal);
     if (current.state !== "present") throw new FluxerError(null, "pin_target_unavailable");
     if (current.message.pinned === pinned) return;
     await this.rest.request(pinned ? "PUT" : "DELETE", `/channels/${this.channel}/pins/${row.message}`,
-      signal, {channel: this.channel});
+      signal, {channel: this.channel, onAttempt: () => {
+        if (isEligible?.() === false) throw new FluxerError(null, "delivery_cancelled");
+      }});
   }
 
   async delete(key: string, signal: AbortSignal): Promise<"deleted" | "unknown"> {

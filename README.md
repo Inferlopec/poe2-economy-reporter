@@ -4,7 +4,7 @@ PoE2 Economy Reporter is a self-hosted TypeScript service that collects hourly P
 
 ## Current implementation
 
-The current checkout includes the standalone market collector, shared market analytics, scheduled Daily reports, Market commands, the Chase watchlist, and price alerts. See the [roadmap](docs/ROADMAP.md) for launch calibration, lifecycle, and retention.
+The current checkout includes the standalone market collector, shared analytics, Daily reports, Market commands, the Chase watchlist, price alerts, and message cleanup. See the [roadmap](docs/ROADMAP.md) for launch calibration and the Fluxer attachment storage gate.
 
 | Channel | Current use |
 | --- | --- |
@@ -15,7 +15,7 @@ The current checkout includes the standalone market collector, shared market ana
 
 ## Fluxer deployment
 
-1. Create a bot and allow `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, and `READ_MESSAGE_HISTORY` in the enabled channels. Market and Chase chart uploads need `ATTACH_FILES`. Chase also needs `PIN_MESSAGES`.
+1. Create a bot and allow `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, and `READ_MESSAGE_HISTORY` in the enabled channels. Market and Chase chart uploads need `ATTACH_FILES`. Chase needs `PIN_MESSAGES` and Market command cleanup needs `MANAGE_MESSAGES` in the Market channel.
 2. Copy [.env.example](.env.example) to `.env`. Set the public API URL from your instance's `/.well-known/fluxer`, the bot token, community ID, Market channel ID, and Daily channel ID. Set `FLUXER_CHASE_CHANNEL_ID` for Chase and `FLUXER_ALERTS_CHANNEL_ID` for price alerts. Use text channels in the same community.
 3. Start the service:
 
@@ -58,6 +58,10 @@ Everyone who can use Market commands can manage Chase. The watchlist starts empt
 
 The bot evaluates fresh snapshots after hourly collection. A qualifying six-hour rise or fall needs two independent confirmations. The default local-day limits are three currency-rate messages and five item-price messages. Alerts group signals by type without mentions and include a Chase link when the bot can verify the card. Configure the thresholds and budgets in [config.market.example.yaml](config.market.example.yaml), or set `alerts.enabled: false` to disable publication. See the [price-alert rules and League Warmup schedule](docs/SPECIFICATION.md#9-alerts).
 
+## Lifecycle and cleanup
+
+The reporter checks bot-owned messages hourly. By default, Daily reports and Alerts expire after 72 hours and Market responses after 24 hours. Active Chase cards and the pinned index have no expiry. The bot removes recognized Market commands after it confirms every part of the reply. Configure the message lifetimes and cleanup interval in [config.market.example.yaml](config.market.example.yaml). See the [lifecycle behavior](docs/SPECIFICATION.md#3-persistence-and-league-lifecycle) and [cleanup decisions](docs/decisions/LIFECYCLE.md).
+
 ## Standalone collector
 
 The collector can run separately with its own SQLite volume:
@@ -67,7 +71,7 @@ docker compose -f compose.market.yaml up -d --build
 docker compose -f compose.market.yaml exec market node dist/cli.js market-status
 ```
 
-Locally, use `npm run build` and `node dist/cli.js collect`; add `--once` for one pass. `market-status` reports the league and Warmup phase, category coverage, source health, alert delivery state, and database size. See the [poe.ninja contract](docs/integrations/POE_NINJA.md) for coverage, storage, and source limitations.
+Locally, use `npm run build` and `node dist/cli.js collect`; add `--once` for one pass. `market-status` reports the league, Warmup phase, coverage, source health, delivery and cleanup state, Chase, SQLite allocation, WAL size, and the attachment storage gate. `market-status --health` checks the database for the container healthcheck. See the [poe.ninja contract](docs/integrations/POE_NINJA.md) for coverage and source limitations.
 
 ## Project documentation
 

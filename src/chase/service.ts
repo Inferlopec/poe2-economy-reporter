@@ -27,6 +27,7 @@ type FrozenMessage = Omit<Message, "files"> & {
 
 interface ProjectionContent {
   slot: string;
+  generation: number | null;
   signature: string;
   retainChart?: boolean;
   render: (remote?: RemoteMessage) => Message;
@@ -136,6 +137,11 @@ export class ChaseService {
     this.wake();
   }
 
+  leagueChanged(): void {
+    this.completedHour = undefined;
+    this.wake();
+  }
+
   private changedLeague(): Message {
     return { content: "That item variant is no longer in the current league. Repeat your Chase command." };
   }
@@ -217,6 +223,7 @@ export class ChaseService {
       if (!item || item.league.generation !== entry.generation) continue;
       const content = {
         slot: entry.id,
+        generation: entry.generation,
         signature: JSON.stringify(analysisSignature(item)),
         retainChart: item.status !== "fresh",
         render: (remote?: RemoteMessage) => {
@@ -235,6 +242,7 @@ export class ChaseService {
     const items = this.indexItems(indexTime);
     const indexContent = {
       slot: chaseIndexSlot,
+      generation: league?.generation ?? null,
       signature: JSON.stringify([league?.generation, this.completedHour ?? marketHour(indexTime),
         this.options.maxItems, this.options.timezone,
         items.map(({ analysis, link }) => [analysis.item.key, link, analysisSignature(analysis)])]),
@@ -257,20 +265,22 @@ export class ChaseService {
   private async project(
     content: ProjectionContent, owned: OwnedMessages, destination: ChaseDestination, signal: AbortSignal,
   ): Promise<boolean> {
-    const { slot, signature, render } = content;
+    const { slot, generation, signature, render } = content;
+    const sameLeague = () => (this.store.currentLeague()?.generation ?? null) === generation;
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (!sameLeague()) return false;
       const projection = this.store.chase.ensure(slot, destination);
       if (!projection) return true;
       if (!this.matchesTarget(projection, owned.bot)) throw new FluxerError(null, "chase_destination_changed");
       const { key } = projection;
-      const eligible = () => this.store.chase.active(key);
+      const eligible = () => sameLeague() && this.store.chase.active(key);
       let row = owned.get(key);
       let remote: RemoteMessage | undefined;
       let applied = projection.applied;
 
       if (row?.state === "sent") {
         const presence = await owned.presence(key, signal);
-        if (!eligible()) return true;
+        if (!eligible()) return sameLeague();
         if (presence.state === "unknown") return false;
         if (presence.state === "absent") {
           this.store.delivery.deleted(destination.instance, destination.bot, key);
@@ -298,7 +308,7 @@ export class ChaseService {
         const frozen = thaw(payload);
         const stillCurrent = () => eligible() && this.store.chase.projection(slot)?.payload === payload;
         row = await owned.send(key, frozen.message, Number.MAX_SAFE_INTEGER, signal, stillCurrent);
-        if (!eligible()) return true;
+        if (!eligible()) return sameLeague();
         if (row.state !== "sent") return false;
         if (!stillCurrent()) return false;
         applied = frozen.signature;
@@ -308,11 +318,12 @@ export class ChaseService {
 
       if (applied !== signature && remote) {
         const retain = content.retainChart && typeof object(object(remote.embeds[0]).image).url === "string";
-        remote = await owned.edit(key, render(remote), signal, retain ? remote : undefined);
+        remote = await owned.edit(key, render(remote), signal, retain ? remote : undefined, eligible);
+        if (!eligible()) return sameLeague();
         this.store.chase.setApplied(key, signature);
         applied = signature;
       }
-      if (slot === chaseIndexSlot && !remote?.pinned && eligible()) await owned.pin(key, true, signal);
+      if (slot === chaseIndexSlot && !remote?.pinned && eligible()) await owned.pin(key, true, signal, eligible);
       return applied === signature;
     }
     return false;

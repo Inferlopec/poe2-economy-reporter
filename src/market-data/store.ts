@@ -3,7 +3,9 @@ import type { StatementSync } from "node:sqlite";
 import { alertSchema, AlertStore } from "../alerts/store.js";
 import { chaseSchema, ChaseStore } from "../chase/store.js";
 import { dailySchema, DailyStore } from "../daily/store.js";
+import { commandCleanupSchema, CommandCleanupStore } from "../fluxer/command-cleanup.js";
 import { deliverySchema, DeliveryJournal } from "../fluxer/journal.js";
+import type { RetentionConfig } from "../fluxer/retention-config.js";
 import { positive } from "../model.js";
 import type {
   ActivityKind, CurrentLeague, League, MarketItem, MarketOverview, MarketSource, SourceHealth,
@@ -12,7 +14,8 @@ import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
-const schemaVersion = 5;
+const schemaVersion = 6;
+const busyTimeoutMs = 5_000;
 const schema = `
   CREATE TABLE current_league (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -144,6 +147,7 @@ export interface StoredObservation {
 export class MarketStore {
   private readonly db: DatabaseSync;
   readonly delivery: DeliveryJournal;
+  readonly commandCleanup: CommandCleanupStore;
   readonly daily: DailyStore;
   readonly chase: ChaseStore;
   readonly alerts: AlertStore;
@@ -154,8 +158,8 @@ export class MarketStore {
   private readonly putRate: StatementSync;
   private readonly putObservation: StatementSync;
 
-  constructor(path: string, readOnly = false) {
-    this.db = new DatabaseSync(path, { readOnly, timeout: 5000 });
+  constructor(path: string, readOnly = false, retention?: RetentionConfig) {
+    this.db = new DatabaseSync(path, { readOnly, timeout: busyTimeoutMs });
     try {
       this.db.exec("PRAGMA foreign_keys = ON");
       const version = () => this.db.prepare("PRAGMA user_version").get()?.user_version;
@@ -167,22 +171,26 @@ export class MarketStore {
             const tables = this.db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'table'`).get();
             if (tables) throw Error("Unversioned database already contains tables");
             this.db.exec(schema);
-          } else if (installed !== 1 && installed !== 2 && installed !== 3 && installed !== 4) {
+          } else if (typeof installed !== "number" || installed < 1 || installed >= schemaVersion) {
             throw Error("Unsupported market database schema version");
           }
           if (installed < 2) this.db.exec(deliverySchema);
           if (installed < 3) this.db.exec(dailySchema);
           if (installed < 4) this.db.exec(chaseSchema);
-          this.db.exec(alertSchema);
+          if (installed < 5) this.db.exec(alertSchema);
+          this.db.exec(commandCleanupSchema);
+          const current = this.currentLeague();
+          new DeliveryJournal(this.db, retention).migrateRetention(current?.generation, current?.selectedAt);
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
       }
       const installed = version();
-      if (installed !== schemaVersion && !(readOnly &&
-          (installed === 1 || installed === 2 || installed === 3 || installed === 4)))
+      if (typeof installed !== "number" || (installed !== schemaVersion &&
+          !(readOnly && installed >= 1 && installed < schemaVersion)))
         throw Error("Unsupported market database schema version");
       this.installedSchema = installed;
-      this.delivery = new DeliveryJournal(this.db);
+      this.delivery = new DeliveryJournal(this.db, retention);
+      this.commandCleanup = new CommandCleanupStore(this.db);
       this.daily = new DailyStore(this.db);
       this.chase = new ChaseStore(this.db);
       this.alerts = new AlertStore(this.db);
@@ -274,8 +282,11 @@ export class MarketStore {
       const previous = this.sourceHealth("leagues", "discovery");
       if (previous && previous.hour >= health.hour) return current;
       if (selected && selected.id !== current?.id) {
-        // Keep ownership and the scheduled day, but never send a pending old-league report after rollover.
-        if (current) this.daily.clearPayload();
+        if (current) {
+          this.delivery.requestLeagueRollover(health.checkedAt);
+          // Keep the scheduled day to avoid sending a second report on the same day.
+          this.daily.clearPayload();
+        }
         this.chase.reset();
         this.alerts.reset();
         this.db.exec(`
@@ -417,7 +428,7 @@ export class MarketStore {
     });
   }
 
-  status() {
+  status(now = Date.now()) {
     return this.transaction(() => ({
       schemaVersion: this.installedSchema,
       league: this.currentLeague(),
@@ -433,11 +444,29 @@ export class MarketStore {
         SELECT max(hour) AS hour FROM samples WHERE endpoint = 'Currency' AND family = 'exchange'
       `).get()?.hour ?? null,
       daily: this.installedSchema >= 3 ? this.daily.status() : null,
+      chase: this.installedSchema >= 4 ? this.chase.status() : null,
       alerts: this.installedSchema >= 5 ? this.alerts.status() : null,
+      retention: this.installedSchema >= 6 ? this.delivery.retentionStatus(now) : null,
+      commandCleanup: this.installedSchema >= 6 ? this.commandCleanup.status() : null,
+      storage: {
+        pageSize: this.db.prepare("PRAGMA page_size").get()?.page_size,
+        pages: this.db.prepare("PRAGMA page_count").get()?.page_count,
+        reusablePages: this.db.prepare("PRAGMA freelist_count").get()?.freelist_count,
+      },
     }), false);
   }
 
   checkpoint() {
     return this.db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
+  }
+
+  truncateWalAfterRollover() {
+    // Let SQLite resume automatic checkpointing if a reader still pins an old snapshot.
+    this.db.exec("PRAGMA busy_timeout = 0");
+    try {
+      return this.db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    } finally {
+      this.db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
+    }
   }
 }

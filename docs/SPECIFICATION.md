@@ -326,11 +326,11 @@ Separate product decisions from unresolved implementation details:
 | League selection and Warmup | Selection by provider league ID is verified. M7 uses the [persisted selection time](#92-league-warmup) for Warmup. |
 | Turnover and listing semantics | Turnover denomination and listing-count meaning are verified. See the [source contract](integrations/POE_NINJA.md) for unresolved aggregation details. |
 | Fluxer Gateway, REST, permissions, and payload limits | Verified on build `2026.1130.3209`; recheck after server upgrades. See the [integration guide](integrations/FLUXER.md) and [verification record](verification/2026-11-30-fluxer.md). |
-| Physical attachment reclamation | Not verified. Remains a hard M9/release gate; an HTTP success is not proof of storage cleanup. |
+| Physical attachment reclamation | Blocked pending installed storage measurements. See the [M9 verification record](verification/2026-12-01-lifecycle-retention.md#fluxer-storage-gate). |
 | Numerical thresholds and score weights | Configurable initial defaults; calibration on a longer real market series remains open. |
 | Ranking normalization and historical matching tolerance | Recorded in [analytics decisions](decisions/MARKET_ANALYTICS.md), with cross-group ordering in [alert decisions](decisions/MARKET_ALERTS.md). |
 | Currency Movers Daily floors and Boss Fragment alert eligibility | Currency Movers uses the documented provisional defaults. Boss Fragments use the [turnover shortlist](#91-price-alert-defaults). |
 | Delivery retry, catch-up, and ambiguous POST recovery | Bounded behavior is implemented and documented; platform guarantees remain limited to tested nonce and history behavior. |
-| SQLite footprint and reclamation | Benchmarked on local WSL ext4; results are historical and hardware-dependent. See [M1 verification](verification/M1-market-data.md). |
+| SQLite footprint and reclamation | See the [M9 reset and refill benchmark](verification/2026-12-01-lifecycle-retention.md#sqlite-storage). |
 
 The [roadmap](ROADMAP.md) defines sequencing and gates. [AGENTS.md](../AGENTS.md) defines repository development and documentation rules.

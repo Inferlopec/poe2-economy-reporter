@@ -106,6 +106,16 @@ export class ChaseStore {
     return this.db.prepare("SELECT * FROM chase_entries ORDER BY addedAt, id").all() as unknown as ChaseEntry[];
   }
 
+  status() {
+    return this.db.prepare(`SELECT
+      (SELECT count(*) FROM chase_entries) AS tracked,
+      count(*) FILTER (WHERE retired = 1) AS pendingCleanup,
+      count(*) FILTER (WHERE retired = 1 AND state = 'unknown') AS ambiguousCleanup,
+      max(CASE WHEN slot = 'index' AND retired = 0 AND state = 'sent' THEN message END) AS indexMessage
+      FROM chase_projections p LEFT JOIN fluxer_delivery d
+        ON d.instance = p.instance AND d.bot = p.bot AND d.key = p.key`).get();
+  }
+
   remove(generation: number, itemKey: string): boolean {
     return this.transaction(() => {
       const row = this.db.prepare("SELECT id FROM chase_entries WHERE generation = ? AND itemKey = ?")
@@ -122,7 +132,7 @@ export class ChaseStore {
     // MarketStore calls this in the same transaction that installs a verified league.
     this.db.exec(`UPDATE chase_projections SET retired = 1, payload = NULL, applied = NULL
       WHERE slot != '${chaseIndexSlot}' AND retired = 0;
-      UPDATE chase_projections SET payload = NULL WHERE slot = '${chaseIndexSlot}' AND retired = 0;
+      UPDATE chase_projections SET payload = NULL, applied = NULL WHERE slot = '${chaseIndexSlot}' AND retired = 0;
       DELETE FROM chase_entries;`);
   }
 

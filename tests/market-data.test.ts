@@ -11,6 +11,7 @@ import { marketSources } from "../dist/market-data/model.js";
 import { normalizeOverview, overviewFingerprint, PoeNinja, validateLeagueList } from "../dist/market-data/provider.js";
 import { MarketStore } from "../dist/market-data/store.js";
 import { coreCurrencies, publicationGroup } from "../dist/market-data/taxonomy.js";
+import { removeLifecycleTables } from "./fixtures/market-schema.mjs";
 
 const fixture = async (name, recent = true) => JSON.parse(await readFile(new URL(
   `./fixtures/${recent ? "market-data/" : ""}${name}.json`, import.meta.url), "utf8"));
@@ -327,6 +328,12 @@ test("invalid first startup waits, verified rollover is transactional and reject
   await run();
   const first = store.currentLeague();
   assert.equal(first.selectedAt, now);
+  const instance = "https://fluxer.example/api";
+  const key = "daily/2026-11-30/1";
+  store.delivery.reserve(instance, "102", { key, guild: "100", channel: "101",
+    digest: "old-report", nonce: "marker", requestedAt: now, eligibleUntil: now + HOUR });
+  assert.ok(store.delivery.claim(instance, "102", key, now, null));
+  store.delivery.sent(instance, "102", key, "123", now);
   const firstHour = marketHour(now);
   const catalog = store.catalog(first);
   assert.equal(first.startAt, null);
@@ -347,6 +354,7 @@ test("invalid first startup waits, verified rollover is transactional and reject
     rowsAvailable = false;
     await assert.rejects(() => run(), /simulated database error/);
     assert.deepEqual(store.currentLeague(), first);
+    assert.equal(store.delivery.get(instance, "102", key).rolloverRequested, 0);
     assert.equal([...store.observationsAt(first, firstHour)].length, catalog.length);
     write.exec("DROP TRIGGER fail_rollover");
   } finally {
@@ -357,6 +365,7 @@ test("invalid first startup waits, verified rollover is transactional and reject
   assert.equal(next.id, "New Trade");
   assert.equal(next.selectedAt, now);
   assert.equal(next.startAt, Date.parse(start));
+  assert.equal(store.delivery.get(instance, "102", key).rolloverRequested, 1);
   assert.deepEqual(store.catalog(next), []);
   assert.equal(store.status().latestCurrencyHour, null);
   assert.deepEqual([...store.history(first, catalog[0].key)], []);
@@ -369,6 +378,73 @@ test("invalid first startup waits, verified rollover is transactional and reject
   await run();
   assert.notEqual(store.currentLeague().generation, first.generation);
   assert.deepEqual([...store.history(first, catalog[0].key)], []);
+});
+
+test("v5 upgrades with durable expiry for old messages and preserves current-league and Chase ownership", async t => {
+  const path = await isolated(t);
+  const config = marketConfig({retention: {daily_hours: 3, market_hours: 6}});
+  const before = Date.UTC(2026, 11, 1, 7);
+  const selectedAt = before + HOUR;
+  const keys = ["daily/2026-12-01/1", "alert/1/10/item_price", "market/101/201",
+    "chase/index/probe", "daily/2026-12-01/2", "alert/2/11/currency_rate"];
+  const instance = "https://fluxer.example/api";
+  const bot = "102";
+  let store = new MarketStore(path);
+  try {
+    const discovery = checkedAt => ({ endpoint: "leagues", family: "discovery", hour: marketHour(checkedAt),
+      status: "changed", checkedAt, lastSuccessAt: checkedAt, lastChangedAt: checkedAt, fingerprint: String(checkedAt),
+      etag: null, httpDate: null, cacheAgeSeconds: null, nextRequestAt: null, error: null });
+    const old = store.recordDiscovery(null, {id: "Old", name: "Old"}, null, discovery(before));
+    store.recordDiscovery(old, {id: "New", name: "New"}, null, discovery(selectedAt));
+    for (const [index, key] of keys.entries()) {
+      const time = index < 4 ? before : selectedAt;
+      store.delivery.reserve(instance, bot, { key, guild: "100", channel: "101",
+        digest: key, nonce: key, requestedAt: time, eligibleUntil: time + HOUR });
+      assert.ok(store.delivery.claim(instance, bot, key, time, null));
+      store.delivery.sent(instance, bot, key, String(700 + index), time);
+    }
+  } finally { store.close(); }
+  const previous = new DatabaseSync(path);
+  try {
+    removeLifecycleTables(previous);
+    previous.exec("PRAGMA user_version = 5");
+  } finally { previous.close(); }
+  store = new MarketStore(path, true);
+  try { assert.equal(store.status().retention, null); }
+  finally { store.close(); }
+  store = new MarketStore(path, false, config.retention);
+  try {
+    assert.equal(store.status().schemaVersion, 6);
+    const rows = keys.map(key => store.delivery.get(instance, bot, key));
+    assert.deepEqual(rows.map(row => row.rolloverRequested), [1, 1, 0, 0, 0, 0]);
+    assert.deepEqual(rows.map(row => row.expiresAt), [
+      before + 3 * HOUR, before + 72 * HOUR, before + 6 * HOUR, null, selectedAt + 3 * HOUR, selectedAt + 72 * HOUR,
+    ]);
+  } finally { store.close(); }
+});
+
+test("post-rollover WAL truncation yields to an open reader and succeeds after its snapshot closes", async t => {
+  const path = await isolated(t);
+  const store = new MarketStore(path);
+  const reader = new DatabaseSync(path, {readOnly: true});
+  const now = Date.UTC(2026, 11, 1, 7);
+  const discovery = checkedAt => ({ endpoint: "leagues", family: "discovery", hour: marketHour(checkedAt),
+    status: "changed", checkedAt, lastSuccessAt: checkedAt, lastChangedAt: checkedAt, fingerprint: String(checkedAt),
+    etag: null, httpDate: null, cacheAgeSeconds: null, nextRequestAt: null, error: null });
+  try {
+    const old = store.recordDiscovery(null, {id: "Old", name: "Old"}, null, discovery(now));
+    reader.exec("BEGIN");
+    assert.equal(reader.prepare("SELECT id FROM current_league").get().id, "Old");
+    store.recordDiscovery(old, {id: "New", name: "New"}, null, discovery(now + HOUR));
+    assert.equal(store.truncateWalAfterRollover().busy, 1);
+    assert.equal(reader.prepare("SELECT id FROM current_league").get().id, "Old");
+    reader.exec("COMMIT");
+    assert.equal(store.truncateWalAfterRollover().busy, 0);
+    assert.equal(reader.prepare("SELECT id FROM current_league").get().id, "New");
+  } finally {
+    reader.close();
+    store.close();
+  }
 });
 
 test("source-defined same-name variants keep separate histories when a later overview omits one", async (t) => {

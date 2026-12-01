@@ -7,6 +7,7 @@ import { HOUR } from "../model.js";
 import { runFluxer } from "../fluxer/bot.js";
 import { alertsChannel, chaseChannel, dailyChannel, fluxerConfig, object } from "../fluxer/config.js";
 import { OwnedMessages } from "../fluxer/delivery.js";
+import { DeliveryRetention } from "../fluxer/retention.js";
 import { FluxerError, FluxerRest } from "../fluxer/rest.js";
 import { DailyRunner } from "../daily/runner.js";
 import { buildDailyReport } from "../daily/report.js";
@@ -44,10 +45,13 @@ export async function marketCommand(
         return;
       }
       const config = await loadMarketConfig();
-      const status = store.status();
+      const now = Date.now();
+      const status = store.status(now);
       output(JSON.stringify({ version: VERSION, ...status,
-        warmup: status.league ? currentLeagueWarmup(status.league, Date.now(), config.analytics) : null,
+        warmup: status.league ? currentLeagueWarmup(status.league, now, config.analytics) : null,
         configuredSources: config.sources,
+        retentionConfig: config.retention,
+        fluxerAttachmentReclamation: "unverified",
         databaseBytes: await fileSize(path), walBytes: await fileSize(path + "-wal") }, null, 2));
       return;
     } finally {
@@ -67,12 +71,20 @@ export async function marketCommand(
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
-    const store = new MarketStore(path);
+    const store = new MarketStore(path, false, config.retention);
     try {
-      const collector = new MarketCollector(store, new PoeNinja(), config.leagueStartById,
-        config.sources, Date.now, (entry) => output(JSON.stringify(entry)));
       const log = (entry: Record<string, unknown>) => output(JSON.stringify(entry));
+      const localCalendar = new Intl.DateTimeFormat("sv-SE", {timeZone: config.daily.timezone,
+        calendar: "iso8601", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit"});
+      const expireReservations = () => {
+        const now = Date.now();
+        store.alerts.expireReservations(now, localCalendar.format(now));
+      };
+      expireReservations();
       const rest = fluxer ? new FluxerRest(fluxer.apiURL, fluxer.token) : undefined;
+      const retention = fluxer && rest
+        ? new DeliveryRetention(store.delivery, rest, fluxer.guild, config.retention, log)
+        : undefined;
       const analytics = new MarketAnalytics(store, config);
       const cardOptions = { ...config.daily, analytics: config.analytics };
       const chase = fluxer && rest && chaseDestination
@@ -89,6 +101,11 @@ export async function marketCommand(
         }, log)
         : undefined;
       const market = new MarketCommands(analytics, cardOptions, chase);
+      const collector = new MarketCollector(store, new PoeNinja(), config.leagueStartById,
+        config.sources, Date.now, entry => output(JSON.stringify(entry)), () => {
+          chase?.leagueChanged();
+          retention?.wake();
+        });
       const daily = fluxer && rest && channel
         ? new DailyRunner(store.daily, config.daily, {instance: fluxer.apiURL, guild: fluxer.guild, channel},
           now => buildDailyReport(analytics.daily(now), now, config.daily),
@@ -109,13 +126,17 @@ export async function marketCommand(
         : undefined;
       await runServices(controller, () => collectHours(collector, args[0] === "--once", controller.signal,
         hour => {
+          expireReservations();
           chase?.collected(hour);
           alerts?.collected(hour);
         }),
-        fluxer && rest ? () => runFluxer(fluxer, store.delivery, log, controller.signal, rest, { market }) : undefined,
+        fluxer && rest ? () => runFluxer(fluxer, store.delivery, log, controller.signal, rest, {
+          market, commandCleanup: store.commandCleanup, leagueGeneration: () => store.currentLeague()?.generation ?? null,
+        }) : undefined,
         daily ? () => daily.run(controller.signal) : undefined,
         chase ? () => chase.run(controller.signal) : undefined,
-        alerts ? () => alerts.run(controller.signal) : undefined);
+        alerts ? () => alerts.run(controller.signal) : undefined,
+        retention ? () => retention.run(controller.signal) : undefined);
     } finally {
       store.close();
     }
