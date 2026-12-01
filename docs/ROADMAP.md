@@ -38,7 +38,7 @@ See the [changelog](../CHANGELOG.md) for user-visible changes.
 ### Work
 
 - Implement currency-rate and individual-item alerts, both rise/fall, 6h window, hourly evaluation, two fresh confirmations, independent cooldowns (6h core, 12h item), category-specific percentage/absolute thresholds and eligibility from specification.
-- Apply the shared M2 Warmup phases to alerts. First 24h: core only at ×2. Days 2–4: ×2. Days 5–7: ×1.5. Day 8 onward: standard thresholds. Apply the multiplier to percentage thresholds only. Handle unknown start according to the specification.
+- Apply the [League Warmup schedule](SPECIFICATION.md#92-league-warmup) to alerts and Daily using the shared phase helper. Use the collector's persisted selection time and update the Launch default and example market configuration.
 - Rank candidates, document cross-category comparison policy, combine same-type signals into one message subject to actual API limits. Add Chase card link when available.
 - Persist local-calendar daily message quotas (3 currency, 5 item and 2 mechanic), confirmations, cooldowns and delivery state. Reserve quota and signals before send and hold reservations for ambiguous outcomes as specified. No pings, quiet hours, target or generic group trends, or delayed replay of quota-suppressed signals.
 - Ensure duplicate scheduler ticks, phase changes and restart do not falsely confirm or emit repeated alerts. Record suppressed decisions in appropriately bounded logs/diagnostics.
@@ -46,7 +46,8 @@ See the [changelog](../CHANGELOG.md) for user-visible changes.
 ### Tests and acceptance
 
 - Parameterized tests for each agreed category, exact threshold boundaries, both directions, minimum price/turnover, confirmation reset, stale and missing baselines, cooldown expiration, grouping and message quotas.
-- Warmup boundaries at elapsed 24h/96h/168h; first-day item suppression; no history fabrication, no retroactive burst after phase transition. DST/local-day quota reset independent of elapsed league age.
+- Verify exact default Warmup boundaries, first selection on a fresh install, and a new league ID. Repeated discovery, failed discovery and restarts preserve the saved time for the same league. Item alert confirmation starts only once the Launch phase ends. Verify that phase transitions neither fabricate history nor replay suppressed signals. DST/local-day quota reset is independent of elapsed Warmup time.
+- During the next observed league launch, review the quality of the item signals that pass all eligibility and confirmation checks on the first day after Launch.
 - Restart/retry/ambiguous delivery tests ensure quota/cooldown and confirmation consistency; no duplicate delivered signal in tested cases. Source outage blocks affected signals only.
 - Mock market scenarios show meaningful alerts without cheap-item spam; output contains reason, prices, delta, activity, confirmation and verified Chase link (where present). Document that thresholds need calibration on real league data.
 

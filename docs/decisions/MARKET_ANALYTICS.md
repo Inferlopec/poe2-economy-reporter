@@ -22,7 +22,7 @@ The checked-in [configuration example](../../config.market.example.yaml) contain
 
 ## Warmup and service entry points
 
-Warmup uses elapsed UTC hours from verified start metadata belonging to the exact active league. The default boundaries are 24, 96 and 168 hours, with multipliers of 2, 2, 1.5 and 1. Day numbers use elapsed 24-hour periods, independent of DST. An unknown start yields no phase and blocks alert eligibility when Warmup is enabled. Disabling Warmup restores the normal price alert multiplier. The mechanic age gate still requires verified day 8 or later. Warmup has no effect on collection, Daily eligibility or manual reads.
+The M2 implementation uses configured start metadata for the active league and a 24-hour Launch default. M7 will reuse the persisted `current_league.selectedAt` timestamp and apply the [approved League Warmup schedule](../SPECIFICATION.md#92-league-warmup). Day numbers use elapsed 24-hour periods, independent of DST. Disabling Warmup restores the normal price alert multiplier. Warmup has no effect on collection, Daily eligibility or manual reads.
 
 `MarketAnalytics` provides `daily(now)`, `coreRates(now)`, `item(variantKey, now)` and `history(variantKey, period, now)` to Daily and Market consumers. The normal `market-status` command exposes Warmup diagnostics from the same helper. The collector and consumers share the [market configuration](../../config.market.example.yaml).
 

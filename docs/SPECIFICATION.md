@@ -66,11 +66,11 @@ Show current exchange rate, 24h and 7d change; never exclude these six from disp
 
 Use SQLite in a persistent Docker volume. Preserve the full hourly history of every collected item during the current league. At ~5,000 items and 120 days the rough estimate is 14.4 million observations and ~2 GB including indexes/reserve; this is only an estimate and must be measured with the actual schema. Avoid duplicating item metadata per observation. Do not introduce external infrastructure by default.
 
-Logical entities (not a mandated physical schema): current league and verified start time, catalog/variants, price/activity observations and exchange rates, source health, alert confirmation/cooldown and quota state, Daily delivery records, message delivery/reconciliation state, Chase entries with initial price and message IDs, pinned index ID, retained-message journal, schema version. Use indexes for item/time queries and uniqueness for idempotent collection/delivery. Store sufficient provenance to audit comparisons. Transactions protect state transitions; maintain bounded WAL/checkpoint behavior and monitor actual disk use.
+Logical entities (not a mandated physical schema): current league and its selection time, catalog/variants, price/activity observations and exchange rates, source health, alert confirmation/cooldown and quota state, Daily delivery records, message delivery/reconciliation state, Chase entries with initial price and message IDs, pinned index ID, retained-message journal, schema version. Use indexes for item/time queries and uniqueness for idempotent collection/delivery. Store sufficient provenance to audit comparisons. Transactions protect state transitions; maintain bounded WAL/checkpoint behavior and monitor actual disk use.
 
 Automatically select one current trade league using the first entry of the validated `GET /poe2/api/economy/leagues` response. Both `/exchange/current/overview` and `/stash/current/item/overview` require the selected `id` as the `league` query parameter. Trigger rollover only when valid discovery identifies a different eligible trade league. Retain the last verified selection on fetch or validation failure and wait for valid discovery on first startup. An empty or ambiguous response, or an ineligible first entry such as Standard or Hardcore, cannot trigger rollover. [poe.ninja API reference](https://poe.ninja/docs/api)
 
-The economy leagues response contains `id` and `name`. Resolve the actual start from verified league metadata when available, or use an operator-supplied UTC timestamp keyed by the exact league ID. The timestamp only determines Warmup age. An unknown start leaves collection, Daily, Market and Chase operational under the fallback in section 9.2.
+Record the UTC selection time with the current league when the collector first selects it from valid discovery. Preserve that time across later responses for the same league and across restarts. See [League Warmup](#92-league-warmup) for how M7 uses it.
 
 On verified league transition:
 
@@ -126,7 +126,7 @@ Publish once per local calendar day at 09:00 `Europe/Riga`, including DST, indep
 | Crafting & Upgrades | Socketables; Crafting Currency; Lineage Supports | 30 |
 | Equipment & Bossing | Popular Uniques; Boss Fragments | 15 |
 
-Currency Exchange: six fixed rates with Δ24h and Δ7d. Movers: rows in `% change | price | item` layout, explicit Div unit, separate gainers/losers. Boss Fragments: five highest-turnover items with current price and Δ24h; show turnover when space permits so the selection is intelligible. Use separate category colors; avoid artificially filling a list. Empty healthy categories show `No significant market movements`; do not confuse this with missing history or source failure. Include league, period, observation/update time and source status; display Warmup phase/day during first week.
+Currency Exchange: six fixed rates with Δ24h and Δ7d. Movers: rows in `% change | price | item` layout, explicit Div unit, separate gainers/losers. Boss Fragments: five highest-turnover items with current price and Δ24h; show turnover when space permits so the selection is intelligible. Use separate category colors; avoid artificially filling a list. Empty healthy categories show `No significant market movements`; do not confuse this with missing history or source failure. Include league, period, observation/update time, source status and the [Warmup status](#92-league-warmup) during Warmup.
 
 Partial failure: publish fresh blocks on schedule, identify unavailable sources/subcategories; skip dependent calculations if necessary exchange rates are unavailable. If all sources are unavailable publish a clear failure notice, not an empty healthy report. Do not publish a second Daily just because sources recover. Log failure and recovery. If transport fails, track each thematic message durably and retry/reconcile the same scheduled run within a documented bounded delivery policy, never duplicate successful parts. Source recovery is not a new Daily run. Exact catch-up window after a missed schedule or a Fluxer outage remains an implementation decision; document it and avoid flooding old reports.
 
@@ -219,16 +219,18 @@ Apply applicable minimum item price and activity eligibility from section 4.2, n
 
 ### 9.2 League Warmup
 
-Automatic seven-day schedule from verified league start, measured in elapsed hours (proposed unambiguous interpretation of day boundaries):
+M7 uses a seven-day Warmup measured in elapsed hours from the persisted league selection time. This also applies when a new installation first selects a league already in progress.
 
 | Phase | Age | Percent-threshold multiplier | Core rate alerts | Item price alerts | Mechanic alerts |
 |---|---|---:|---|---|---|
-| Launch | 0–<24h | ×2 | After sufficient history/confirmation | Off | Off |
-| Early Economy | 24–<96h (days 2–4) | ×2 | On | On | Off |
+| Launch | 0–<48h (days 1–2) | ×2 | After sufficient history/confirmation | Off | Off |
+| Early Economy | 48–<96h (days 3–4) | ×2 | On | On | Off |
 | Stabilization | 96–<168h (days 5–7) | ×1.5 | On | On | Off |
 | Established | ≥168h (day 8 onward) | ×1 | On | On | Eligible if enabled and history is adequate |
 
-Multiplier applies to percentage thresholds only, not price floors, absolute movement or activity. Daily, collection, Market and Chase remain active throughout. Show phase and league day in Daily during warmup; no fake change if history is not yet available. Configure phase durations/multipliers and warmup enablement. If Warmup is enabled and the start is unknown, omit the phase and suppress alerts until the start is verified. Keep data collection, Daily, Market and Chase available. Do not manufacture history or send retrospective alerts when transitioning phases. Defaults require operational calibration.
+Multiplier applies to percentage thresholds only, not price floors, absolute movement or activity. Daily, collection, Market and Chase remain active throughout. Show the phase and day since selection in Daily during Warmup. Configure phase durations/multipliers and Warmup enablement. If the collector has yet to select a league, alert evaluation waits for valid discovery. Do not manufacture history or send retrospective alerts when transitioning phases. Defaults require operational calibration.
+
+The Launch phase pauses item alerts while players are likely to be focused on the campaign. Historical coverage was insufficient to assess the quality of item alerts immediately after Launch. Review the first signals using the [M7 calibration check](ROADMAP.md#m7--market-alerts).
 
 ### 9.3 Mechanic Activity Alerts
 
@@ -294,7 +296,6 @@ market:
   poll_interval_minutes: 60
   max_age_hours: 2
   timezone: Europe/Riga
-  league_start_by_id: {} # Optional mapping from an exact league ID to its UTC start
 daily:
   time: "09:00"
   enabled: true
@@ -318,7 +319,7 @@ alerts:
     baseline_days: 7
 league_warmup:
   enabled: true
-  launch_hours: 24
+  launch_hours: 48
   early_until_hours: 96
   stabilization_until_hours: 168
   multipliers: {launch: 2, early: 2, stabilization: 1.5, established: 1}
@@ -342,7 +343,7 @@ Separate product decisions from unresolved implementation details:
 | Item | Status |
 |---|---|
 | poe.ninja endpoints, identities, coverage, core item IDs | Verified against public responses on 2026-11-30; see the [source contract](integrations/POE_NINJA.md). |
-| League selection and start time | Selection by provider league ID is verified. poe.ninja does not return a start time; exact-ID UTC configuration is supported. Automatic start-time discovery remains unresolved. |
+| League selection and Warmup | Selection by provider league ID is verified. M7 uses the [persisted selection time](#92-league-warmup) for Warmup. |
 | Turnover and listing semantics | Turnover denomination and listing-count meaning are verified. The aggregation window and overlap semantics remain unknown; this blocks live Mechanic Activity. |
 | Fluxer Gateway, REST, permissions, and payload limits | Verified on build `2026.1130.3209`; recheck after server upgrades. See the [integration guide](integrations/FLUXER.md) and [verification record](verification/2026-11-30-fluxer.md). |
 | Physical attachment reclamation | Not verified. Remains a hard M9/release gate; an HTTP success is not proof of storage cleanup. |
