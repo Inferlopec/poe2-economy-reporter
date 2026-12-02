@@ -6,7 +6,9 @@ import { dailySchema, DailyStore } from "../daily/store.js";
 import { commandCleanupSchema, CommandCleanupStore } from "../fluxer/command-cleanup.js";
 import { deliverySchema, DeliveryJournal } from "../fluxer/journal.js";
 import type { RetentionConfig } from "../fluxer/retention-config.js";
-import { positive } from "../model.js";
+import { HOUR, positive } from "../model.js";
+import { observationTime, sampleFreshnessAt, unchangedEvidenceAt } from "./evidence.js";
+import { marketHour } from "./model.js";
 import type {
   ActivityKind, CurrentLeague, League, MarketItem, MarketOverview, MarketSource, SourceHealth,
 } from "./model.js";
@@ -447,6 +449,35 @@ export class MarketStore implements ProviderRequestJournal {
     `).iterate(key, fromHour, toHour, league.generation, league.id) as IterableIterator<StoredObservation>;
   }
 
+  *validatedHistory(league: CurrentLeague, key: string, fromHour: number, toHour: number, asOf: number,
+    newestFirst = false) {
+    const rows = this.db.prepare(`
+      SELECT ${observationFields},
+        p.hour AS validationHour, p.checkedAt, p.lastChangedAt, p.status, p.fingerprint,
+        p.httpDate AS validationHttpDate, p.cacheAgeSeconds AS validationCacheAge
+      FROM catalog c
+      JOIN polls p ON p.endpoint = c.source AND p.family = c.family
+      JOIN samples s ON s.endpoint = p.endpoint AND s.family = p.family
+        AND s.hour = CAST(p.lastChangedAt / ${HOUR} AS INTEGER)
+      JOIN observations o ON o.itemId = c.id AND o.hour = s.hour AND o.sampleId = s.id
+      CROSS JOIN current_league l
+      WHERE c.key = ? AND p.hour BETWEEN ? AND ? AND p.checkedAt <= ? AND p.status = 'unchanged'
+        AND l.generation = ? AND l.id = ?
+      ORDER BY p.hour ${newestFirst ? "DESC" : "ASC"}
+    `).iterate(key, fromHour, toHour, asOf, league.generation, league.id) as IterableIterator<
+      StoredObservation & {
+        validationHour: number; checkedAt: number; lastChangedAt: number | null;
+        status: string; fingerprint: string | null; validationHttpDate: number | null; validationCacheAge: number | null;
+      }>;
+    for (const { validationHour, checkedAt, lastChangedAt, status, fingerprint,
+      validationHttpDate, validationCacheAge, ...sample } of rows) {
+      const validatedAt = unchangedEvidenceAt({ checkedAt, lastChangedAt, status, fingerprint,
+        httpDate: validationHttpDate, cacheAgeSeconds: validationCacheAge }, sample);
+      // A cached result from an earlier hour cannot fill a missed or failed collection interval.
+      if (validatedAt !== undefined && marketHour(validatedAt) === validationHour) yield { sample, validatedAt };
+    }
+  }
+
   itemObservationsNewestFirst(league: CurrentLeague, key: string, asOf: number) {
     return this.db.prepare(`
       SELECT ${observationFields}
@@ -513,11 +544,25 @@ export class MarketStore implements ProviderRequestJournal {
       catalog: this.db.prepare(`
         SELECT source, family, count(*) AS items FROM catalog GROUP BY source, family ORDER BY source
       `).all(),
-      sources: this.db.prepare(`
+      sources: (this.db.prepare(`
         SELECT endpoint, family, hour, checkedAt, lastSuccessAt, lastChangedAt, status, error, nextRequestAt
         FROM polls p WHERE hour = (SELECT max(hour) FROM polls
           WHERE endpoint = p.endpoint AND family = p.family) ORDER BY endpoint
-      `).all(),
+      `).all() as unknown as SourceHealth[]).map(health => {
+        const { endpoint, family, lastChangedAt, lastSuccessAt } = health;
+        const sample = lastChangedAt === null ? undefined : this.db.prepare(`
+          SELECT NULL AS sourceObservedAt, fetchedAt, httpDate, cacheAgeSeconds, fingerprint AS snapshotFingerprint
+          FROM samples WHERE endpoint = ? AND family = ? AND hour = ? AND fetchedAt = ?
+        `).get(endpoint, family, marketHour(lastChangedAt), lastChangedAt) as Pick<StoredObservation,
+          "sourceObservedAt" | "fetchedAt" | "httpDate" | "cacheAgeSeconds" | "snapshotFingerprint"> | undefined;
+        const validation = lastSuccessAt === null ? undefined : this.db.prepare(`
+          SELECT * FROM polls WHERE endpoint = ? AND family = ? AND hour = ? AND checkedAt = ?
+        `).get(endpoint, family, marketHour(lastSuccessAt), lastSuccessAt) as unknown as SourceHealth | undefined;
+        const latestObservationAt = sample ? observationTime(sample) : null;
+        const freshnessAt = sample
+          ? (validation && unchangedEvidenceAt(validation, sample)) ?? sampleFreshnessAt(sample) : null;
+        return { ...health, latestObservationAt, freshnessAt };
+      }),
       latestCurrencyHour: this.db.prepare(`
         SELECT max(hour) AS hour FROM samples WHERE endpoint = 'Currency' AND family = 'exchange'
       `).get()?.hour ?? null,

@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { HOUR } from "../dist/model.js";
+import { buildDailyReport } from "../dist/daily/report.js";
+import { MarketAnalytics } from "../dist/market-analytics/service.js";
+import { buildItemCard } from "../dist/market-commands/item-card.js";
 import { MarketCollector, marketHour } from "../dist/market-data/collector.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { marketSources } from "../dist/market-data/model.js";
@@ -242,6 +245,133 @@ test("restart, HTTP 304 and reordered 200s cannot create fresh independent obser
     assert.equal(store.currentLeague().selectedAt, league.selectedAt);
   }
   assert.deepEqual([...store.history(league, first.key)].map(({ hour }) => hour), [startHour, startHour + 4]);
+});
+
+test("RC2 polls support unchanged comparisons, keep gaps, and share stored snapshots across restart", async t => {
+  const path = await isolated(t);
+  const source = { type: "UniqueArmours", family: "stash" };
+  const start = Date.UTC(2026, 11, 2, 4, 10);
+  const at = hour => start + hour * HOUR;
+  const data = price => ({
+    core: { primary: "divine", rates: { exalted: 400 } },
+    lines: [{ itemId: "sacrosanctum", name: "Sacrosanctum", corrupted: false,
+      primaryValue: price, listingCount: 20 }],
+  });
+  let now = start;
+  let cycle = 0;
+  let store = new MarketStore(path);
+  t.after(() => store.close());
+  const clock = () => now;
+  const provider = () => new PoeNinja(async (raw, options) => {
+    if (new URL(raw).pathname.endsWith("/leagues"))
+      return Response.json(available(cycle < 170 ? "First Trade" : "Next Trade"));
+    const header = new Headers(options.headers);
+    if (cycle === 27)
+      return Response.json(data(99), { headers: { age: "60", "cache-control": "max-age=60" } });
+    if (cycle === 29) return status(404);
+    if (cycle >= 35 && cycle <= 37)
+      return Response.json(data(2), { headers: { etag: '"original"',
+        date: new Date(at(34)).toUTCString(), "cache-control": "max-age=1800" } });
+    if (cycle === 38) return new Response(null, { status: 304, headers: { etag: '"other"' } });
+    if (cycle === 39)
+      return Response.json(data(2), { headers: { etag: '"original"', date: new Date(at(34)).toUTCString() } });
+    if (cycle === 41)
+      return status(304, { age: "660" });
+    if (cycle >= 4 && cycle <= 168 && cycle % 2 === 0) {
+      assert.equal(header.get("if-none-match"), '"original"');
+      return status(304);
+    }
+    return Response.json(data(cycle >= 169 ? 3 : 2), { headers: { etag: cycle >= 169 ? '"new"' : '"original"' } });
+  }, clock, async delay => { now += delay; });
+  let client = provider();
+  const collect = async hour => {
+    cycle = hour;
+    now = at(hour);
+    await new MarketCollector(store, client, new Map(), [source], clock, () => {})
+      .collect(marketHour(now), signal());
+  };
+  const config = marketConfig();
+  const read = () => new MarketAnalytics(store, config);
+  await collect(0);
+  const league = store.currentLeague();
+  const [item] = store.catalog(league);
+  const original = read().item(item.key, now).current;
+  const initialPages = store.status().storage.pages;
+  for (let hour = 1; hour <= 168; hour++) {
+    if (hour === 28) continue;
+    await collect(hour);
+    if (hour === 3) {
+      const current = read().item(item.key, now);
+      assert.equal(current.status, "fresh");
+      assert.equal(current.current.at, original.at);
+      assert.equal(current.current.validatedAt, now);
+    }
+    if (hour === 6) assert.equal(read().item(item.key, now).change6h.percent, 0);
+    if (hour === 34) assert.equal(read().item(item.key, now).change6h, null);
+    if (hour >= 35 && hour <= 37) {
+      assert.equal(read().item(item.key, now).status, "stale");
+      assert.equal(store.sourceHealth(source.type, source.family).lastSuccessAt, at(34) + 2000);
+    }
+    if (hour === 38) assert.match(store.sourceHealth(source.type, source.family).error, /validator does not match/);
+    if (hour === 39) {
+      assert.equal(store.sourceHealth(source.type, source.family).status, "unchanged");
+      assert.equal(read().item(item.key, now).status, "stale");
+    }
+    if (hour === 41) {
+      const current = read().item(item.key, now);
+      assert.equal(current.status, "fresh");
+      assert.equal(current.current.validatedAt, now - 660_000);
+      assert.equal(read().history(item.key, "league", now).coverage.lastAt, at(40) + 2000);
+    }
+  }
+  const checkedAt = now;
+  const stored = new DatabaseSync(path, { readOnly: true });
+  try {
+    for (const [table, count] of [["samples", 1], ["observations", 1], ["sample_rates", 2]])
+      assert.equal(stored.prepare(`SELECT count(*) AS count FROM ${table}`).get().count, count);
+    assert.ok(store.status().storage.pages - initialPages <= 32);
+  } finally { stored.close(); }
+  store.close();
+  store = new MarketStore(path);
+  client = provider();
+  assert.equal(store.status().schemaVersion, 7);
+  const fresh = read().item(item.key, checkedAt);
+  for (const hours of [6, 24, 168]) {
+    const comparison = fresh[hours === 168 ? "change7d" : `change${hours}h`];
+    assert.equal(comparison.percent, 0);
+    assert.equal(comparison.current.timeBasis, "revalidated");
+    assert.equal(comparison.reference.observation.sampleId, original.observation.sampleId);
+  }
+  assert.equal(fresh.current.at, original.at);
+  assert.equal(fresh.current.validatedAt, checkedAt);
+  const chart = read().history(item.key, "league", checkedAt);
+  assert.ok(chart.points.some(({ timeBasis }) => timeBasis === "revalidated"));
+  const card = buildItemCard(fresh, fresh.range7d, "7d", checkedAt, { ...config.daily, analytics: config.analytics });
+  assert.equal(card.embeds[0].fields.find(({ name }) => name === "6h").value, "0%");
+  assert.match(card.embeds[0].footer.text, /Confirmed unchanged/);
+  assert.match(card.files[0].description, /unchanged checks/);
+  for (const [from, to] of [[27, 29], [35, 39], [41, 41]])
+    assert.ok(chart.gaps.some(gap => gap.fromHour === marketHour(at(from)) && gap.toHour === marketHour(at(to))));
+  const diagnostic = store.status().sources.find(({ endpoint }) => endpoint === source.type);
+  assert.equal(diagnostic.lastSuccessAt, checkedAt);
+  assert.equal(diagnostic.freshnessAt, checkedAt);
+  assert.equal(diagnostic.lastChangedAt, original.at);
+  assert.equal(diagnostic.latestObservationAt, original.at);
+  const dailyAnalysis = read().daily(checkedAt);
+  const daily = dailyAnalysis.sourceFreshness.find(({ source }) => source.type === "UniqueArmours");
+  assert.equal(daily.status, "fresh");
+  assert.equal(daily.freshnessAt, checkedAt);
+  assert.match(JSON.stringify(buildDailyReport(dailyAnalysis, checkedAt, config.daily)), /unchanged confirmed/);
+
+  await collect(169);
+  const changed = read().item(item.key, now);
+  assert.equal(changed.current.validatedAt, undefined);
+  assert.equal(changed.change6h.percent, 50);
+  assert.equal(changed.change6h.reference.timeBasis, "revalidated");
+  await collect(170);
+  assert.equal(store.currentLeague().generation, league.generation + 1);
+  assert.equal(read().item(item.key, now).change6h, null);
+  assert.equal([...store.validatedHistory(league, item.key, 0, marketHour(now), now)].length, 0);
 });
 
 test("ordinary partial failures preserve catalog and healthy new categories", async (t) => {

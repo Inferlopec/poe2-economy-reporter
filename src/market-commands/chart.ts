@@ -140,7 +140,7 @@ function compactPrice(price: number): string {
   return Number(price.toPrecision(4)).toString();
 }
 
-/** Render actual observations; missing coverage returns null and gaps remain unconnected. */
+/** Render observed and confirmed unchanged prices, leaving missing coverage unconnected. */
 export function renderMarketChart(history: PriceHistory, timezone: string, color: number, title?: string): PngAttachment | null {
   const valid = history.points.filter((point) => point.quote === history.quote &&
     Number.isFinite(point.at) && point.at >= 0 && point.at <= 8.64e15 &&
@@ -245,9 +245,12 @@ export function renderMarketChart(history: PriceHistory, timezone: string, color
   raster.fillRect(x(latest.at) - 5, y(latest.price) - 5, 11, 11, colors.background);
   raster.fillRect(x(latest.at) - 3, y(latest.price) - 3, 7, 7, [255, 255, 255]);
   const coverage = `${formatTime(firstAt, timezone)} to ${formatTime(lastAt, timezone)}`;
+  const validations = valid.filter(({ timeBasis }) => timeBasis === "revalidated").length;
+  const evidence = `${valid.length - validations} observations` +
+    (validations ? ` and ${validations} unchanged checks` : "");
   return {
     filename: "market-history.png",
     bytes: raster.png(),
-    description: `${title ? `${title} — ` : ""}${history.quote === "divine" ? "Divine Orb" : "Exalted Orb"} price chart, ${valid.length} observations, available ${coverage}. Gaps are shown without connecting prices. ${marketDataAttribution}.`,
+    description: `${title ? `${title} — ` : ""}${history.quote === "divine" ? "Divine Orb" : "Exalted Orb"} price chart, ${evidence}, available ${coverage}. Gaps are shown without connecting prices. ${marketDataAttribution}.`,
   };
 }

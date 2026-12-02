@@ -64,7 +64,7 @@ function historyCoverage(remote: RemoteMessage): string | undefined {
 
 function analysisSignature(item: ItemAnalysis) {
   return [item.status, item.current?.observation.sampleId, item.lastKnown?.observation.sampleId,
-    itemLabel(item.item), item.change24h?.percent];
+    itemLabel(item.item), item.change24h?.percent, (item.current ?? item.lastKnown)?.validatedAt];
 }
 
 export class ChaseService {
@@ -228,8 +228,8 @@ export class ChaseService {
         generation: entry.generation,
         signature: JSON.stringify(analysisSignature(item)),
         render: (remote?: RemoteMessage) => {
-          // A deleted stale card can rebuild coverage from its last valid observation.
-          const historyAt = item.lastKnown?.observation.fetchedAt;
+          // A deleted stale card can rebuild coverage through its last usable evidence.
+          const historyAt = item.lastKnown?.validatedAt ?? item.lastKnown?.observation.fetchedAt;
           const history = item.status !== "fresh" && historyAt !== undefined && !remote
             ? this.analytics.history(entry.itemKey, "7d", historyAt) : item.range7d;
           const coverage = remote && item.status !== "fresh" ? historyCoverage(remote) ?? "N/A" : undefined;

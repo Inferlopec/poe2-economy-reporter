@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { positive, record } from "../model.js";
 import { VERSION } from "../version.js";
+import { responseAgeMs } from "./evidence.js";
 import type {
   League, MarketItem, MarketLine, MarketOverview, MarketSource, ResponseMetadata,
 } from "./model.js";
@@ -173,16 +174,22 @@ function cacheMetadata(headers: Headers, now: number) {
   const maxAge = integerHeader(maxAgeDirective?.[1] ?? maxAgeDirective?.[2] ?? null);
   const discardValidator = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(cacheControl);
   const revalidate = discardValidator || /(?:^|,)\s*no-cache\s*(?:=|,|$)/i.test(cacheControl);
+  const httpDate = dateHeader(headers.get("date"));
+  const ageMs = responseAgeMs({ cacheAgeSeconds, httpDate }, now);
+  const expires = dateHeader(headers.get("expires"));
+  const lifetimeMs = maxAge !== null ? maxAge * 1000
+    : expires !== null ? Math.max(0, expires - (httpDate ?? now)) : null;
   const stale = /^(STALE|UPDATING)$/i.test(headers.get("cf-cache-status") ?? "") ||
     /(?:^|,)\s*11[01]\s/.test(headers.get("warning") ?? "") ||
-    (cacheAgeSeconds !== null && maxAge !== null && cacheAgeSeconds > maxAge);
+    (ageMs > 0 && lifetimeMs !== null && ageMs >= lifetimeMs &&
+      !(lifetimeMs === 0 && !cacheAgeSeconds && ageMs < 1000));
   const metadata: ResponseMetadata = {
     etag: discardValidator ? null : headers.get("etag"),
     discardValidator,
-    httpDate: dateHeader(headers.get("date")),
+    httpDate,
     cacheAgeSeconds,
-    nextRequestAt: revalidate ? now : !stale && maxAge !== null
-      ? now + Math.max(0, maxAge - (cacheAgeSeconds ?? 0)) * 1000 : null,
+    nextRequestAt: revalidate ? now : !stale && lifetimeMs !== null
+      ? now + Math.max(0, lifetimeMs - (cacheAgeSeconds ?? 0) * 1000) : null,
   };
   return { stale, metadata };
 }
@@ -318,6 +325,9 @@ export class PoeNinja {
           await response.body?.cancel().catch(() => {});
           if (stale) return { status: "stale", metadata };
           if (!etag) throw new SourceError("304 without a validated conditional request");
+          const responseEtag = response.headers.get("etag");
+          if (responseEtag !== null && responseEtag.replace(/^W\//, "") !== etag.replace(/^W\//, ""))
+            throw new SourceError("304 validator does not match the conditional request");
           return { status: "unchanged", metadata };
         }
         try {

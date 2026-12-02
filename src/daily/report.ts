@@ -47,10 +47,14 @@ function reportContext(data: DailyAnalysis, now: number, timezone: string, sourc
     source.latestObservationAt === null ? max : Math.max(max, source.latestObservationAt), 0);
   const observationLabel = fresh.length ? "observed" : latest ? "last observation (stale/unavailable)" : "observed";
   const observed = latest ? formatTime(latest, timezone) : "none";
+  const validated = fresh.reduce((max, source) =>
+    source.freshnessAt !== null && source.latestObservationAt !== null && source.freshnessAt > source.latestObservationAt
+      ? Math.max(max, source.freshnessAt) : max, 0);
   const warmup = warmupLine(data);
   return [
     [safeText(data.league.name), marketDataLink, sourceStatus, warmup].filter(Boolean).join(" · "),
-    `${observationLabel} ${observed} · updated ${formatTime(now, timezone)}`,
+    [`${observationLabel} ${observed}`, validated ? `unchanged confirmed ${formatTime(validated, timezone)}` : "",
+      `updated ${formatTime(now, timezone)}`].filter(Boolean).join(" · "),
   ].join("\n");
 }
 

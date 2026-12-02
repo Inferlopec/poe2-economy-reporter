@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep Daily, Market, and Chase prices fresh after valid unchanged provider checks. Show 0% for equal prices when historical evidence supports the comparison. Preserve chart gaps, reuse existing SQLite snapshots, and require independent observations to confirm Alerts.
+
 ## 0.4.0-rc.2
 
 - Keep a pinned command guide in Market and restore it after deletion.

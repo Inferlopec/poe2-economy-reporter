@@ -58,6 +58,53 @@ test("price publication is enabled by an explicit, validated Alerts channel", ()
   assert.throws(() => alertsChannel({FLUXER_ALERTS_CHANNEL_ID: "general"}), /FLUXER_ALERTS_CHANNEL_ID/);
 });
 
+test("unchanged polls can be alert baselines but cannot confirm or duplicate delivery", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const now = Date.UTC(2026, 11, 2, 10, 5);
+  const at = hour => now + hour * HOUR;
+  let clock = now;
+  let posts = 0;
+  const league = discover(store, "Trade", at(-8));
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+  const rest = new FluxerRest(target.instance, "test-secret", { now: () => clock, fetch: async (_, init) => {
+    assert.equal(init.method, "POST");
+    posts++;
+    return Response.json(remote("1001", clock, JSON.parse(init.body)));
+  } });
+  const runner = new AlertRunner(store, new MarketAnalytics(store, config), config, target,
+    async () => new OwnedMessages(store.delivery, rest, bot, target.guild, target.channel, null, () => clock),
+    () => {}, undefined, () => clock);
+  const sample = (hour, price) => save(store, league, runes, at(hour), [["Rune", price]]);
+  const validate = hour => {
+    const previous = store.sourceHealth(runes.type, runes.family);
+    store.recordOverview(league, { ...health(runes.type, runes.family, at(hour), "unchanged"),
+      lastChangedAt: previous.lastChangedAt, fingerprint: previous.fingerprint });
+  };
+  const tick = async hour => {
+    clock = at(hour);
+    await runner.evaluate(marketHour(clock), signal);
+  };
+
+  sample(-8, 1);
+  for (let hour = -7; hour <= -3; hour++) validate(hour);
+  sample(0, 3);
+  await tick(0);
+  assert.equal(new MarketAnalytics(store, config).item("Rune", clock).change6h.reference.timeBasis, "revalidated");
+  validate(1);
+  await tick(1);
+  sample(2, 4);
+  await tick(2);
+  assert.equal(posts, 0);
+  sample(3, 5);
+  await tick(3);
+  assert.equal(posts, 1);
+  await tick(3);
+  validate(4);
+  await tick(4);
+  assert.equal(posts, 1);
+});
+
 test("Warmup skip still requires history and confirmation, with durable hourly alert delivery", async t => {
   const dir = await mkdtemp(join(tmpdir(), "reporter-alert-runner-"));
   const path = join(dir, "market.sqlite");

@@ -75,6 +75,7 @@ export function buildItemCard(
   const { item, quote, current, lastKnown: value, range7d, status } = analysis;
   const lastKnown = value !== null && value !== current;
   const activity = (current ?? value)?.activity;
+  const validatedAt = (current ?? value)?.validatedAt;
   const minimum = eligibility(item, options.analytics)?.minActivity;
   const warning = [];
   if (status !== "fresh") warning.push(statusLabel[status]);
@@ -84,6 +85,7 @@ export function buildItemCard(
   const thumbnail = safeThumbnail(item.iconUrl);
   const file = history && retainedCoverage === undefined ? renderMarketChart(history, options.timezone, color, chartTitle) : null;
   const coverage = history?.coverage;
+  const validations = history?.points.filter(({ timeBasis }) => timeBasis === "revalidated").length ?? 0;
   const date = (time: number) => formatTime(time, options.timezone);
   const range = (series: PriceHistory | null) =>
     `${amount(series?.min, quote)} / ${amount(series?.max, quote)}`;
@@ -104,13 +106,15 @@ export function buildItemCard(
       { name: "24h", value: changeLabel(analysis.change24h), inline: true },
       { name: "7d", value: changeLabel(analysis.change7d), inline: true },
       { name: `History (${period})`, value: retainedCoverage ?? (file && coverage
-        ? `${date(coverage.firstAt)} – ${date(coverage.lastAt)} · ${coverage.count} observations` +
+        ? `${date(coverage.firstAt)} – ${date(coverage.lastAt)} · ${coverage.count - validations} observations` +
+          (validations ? ` · ${validations} unchanged checks` : "") +
           (period === "7d" ? "" : `\nLow / high · ${range(history)}`)
         : "N/A · fewer than two distinct priced observation times") },
     ],
     footer: { text: [label(analysis.league.name, 100),
       value && `${lastKnown ? "Last known · " : ""}${timeBasis(value)} ${date(value.at)}`,
       current && current !== value && `Current snapshot · ${timeBasis(current)} ${date(current.at)}`,
+      validatedAt !== undefined && `Confirmed unchanged ${date(validatedAt)}`,
       `Updated ${date(now)}`].filter(Boolean).join(" · ") },
     ...(file ? { image: { url: `attachment://${file.filename}`,
       ...(file.description ? { description: file.description } : {}) } } : {}),

@@ -316,7 +316,7 @@ test("SQLite item analysis uses dated quotes and supports 24h, 7d, 30d and full-
   assert.equal(market.daily(now).movers.socketables.gainers.length, 0);
 });
 
-test("unchanged polls cannot refresh stale data, and outages preserve per-item last-known prices", async (t) => {
+test("unchanged polls with a mismatched fingerprint cannot refresh a snapshot, and outages preserve last-known prices", async (t) => {
   const { store, league, market } = await storeFor(t);
   save(store, league, runes, at(-25), [["a", 0.5, 100]]);
   save(store, league, runes, at(-1), [["a", 0.8, 100]], { poll: { cacheAgeSeconds: 900 } });
@@ -333,7 +333,7 @@ test("unchanged polls cannot refresh stale data, and outages preserve per-item l
   assert.equal(stale.lastKnown.divine, 0.8);
   assert.deepEqual(stale.range7d.points.map(({ price }) => price), [0.5, 0.8]);
   assert.equal(market.daily(edge + 1).sourceFreshness.find(({ source }) => source.type === "Runes").status, "stale",
-    "an unchanged poll must not make its old observation fresh again");
+    "an unrelated poll must not make an old observation fresh again");
   assert.equal(market.daily(edge + 1).sourceFreshness.find(({ source }) => source.type === "Runes").ageMs,
     2 * HOUR + 1);
 
@@ -349,6 +349,23 @@ test("unchanged polls cannot refresh stale data, and outages preserve per-item l
   assert.equal(noRate.status, "missing_rate");
   assert.equal(noRate.current.exalted, 10);
   assert.equal(noRate.change24h, null);
+});
+
+test("a fresh validation of an old cached sample remains a last-known price during an outage", async t => {
+  const { store, league, market } = await storeFor(t);
+  const key = item(runes, "a").key;
+  save(store, league, runes, at(-1), [["a", 0.8, 100]], { poll: { cacheAgeSeconds: 10800 } });
+  assert.equal(market.item(key, at(-1)).lastKnown, null);
+  store.recordOverview(league, health(runes.type, runes.family, now, {
+    status: "unchanged", lastChangedAt: at(-1), fingerprint: String(at(-1)),
+  }));
+  assert.equal(market.item(key, now).status, "fresh");
+  store.recordOverview(league, health(runes.type, runes.family, at(1), { status: "unavailable" }));
+  const duringOutage = market.item(key, at(1));
+  assert.equal(duringOutage.status, "source_unavailable");
+  assert.equal(duringOutage.lastKnown.divine, 0.8);
+  assert.equal(duringOutage.lastKnown.at, at(-4));
+  assert.equal(duringOutage.lastKnown.validatedAt, now);
 });
 
 test("Daily ranks boss fragments by current Div turnover, keeps fixed core rows and healthy partial rankings", async (t) => {

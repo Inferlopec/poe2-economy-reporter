@@ -222,7 +222,7 @@ test("Chase shares M5 selection, distinguishes variants, and enforces the ten-it
   assert.deepEqual(ctx.store.chase.list().find(entry => entry.id === baseline.id), baseline);
 });
 
-test("fresh same-price observations replace the PNG in place; repeat, stale, outage and omission preserve it", async t => {
+test("fresh same-price observations and validations replace the PNG in place; outages and omissions preserve it", async t => {
   const ctx = setup(t);
   ctx.run("!poe chase add Affordable Rune");
   ctx.run("!poe chase add Unpriced Rune");
@@ -245,33 +245,44 @@ test("fresh same-price observations replace the PNG in place; repeat, stale, out
   assert.equal(ctx.server.calls.filter(call => call.method === "PATCH" && call.path.endsWith(first.id) && call.upload).length, 1);
 
   ctx.at(start + 2 * HOUR);
-  ctx.store.recordOverview(ctx.league, poll("Runes", "exchange", ctx.now(), "unchanged"));
+  const previous = ctx.store.sourceHealth("Runes", "exchange");
+  ctx.store.recordOverview(ctx.league, {...poll("Runes", "exchange", ctx.now(), "unchanged"),
+    lastChangedAt: previous.lastChangedAt, fingerprint: previous.fingerprint});
   await ctx.refresh();
-  assert.equal(ctx.card(affordable.name).attachments[0].id, second.attachments[0].id);
+  const renewed = ctx.card(affordable.name);
+  assert.notEqual(renewed.attachments[0].id, second.attachments[0].id);
+  assert.match(field(renewed, "History (7d)"), /1 unchanged checks/);
+  assert.match(renewed.embeds[0].footer.text, /Confirmed unchanged/);
   ctx.at(start + 3 * HOUR);
   ctx.store.recordOverview(ctx.league, poll("Runes", "exchange", ctx.now(), "unavailable"));
   await ctx.refresh();
   let unavailable = ctx.card(affordable.name);
   assert.match(unavailable.embeds[0].description, /Source unavailable/);
   assert.equal(field(unavailable, "Last known price"), "0.02 Div / 8 Ex");
-  assert.equal(field(unavailable, "History (7d)"), field(second, "History (7d)"));
-  assert.equal(unavailable.attachments[0].id, second.attachments[0].id);
+  assert.equal(field(unavailable, "History (7d)"), field(renewed, "History (7d)"));
+  assert.equal(unavailable.attachments[0].id, renewed.attachments[0].id);
   const patch = ctx.server.calls.findLast(call => call.method === "PATCH" && call.path.endsWith(first.id));
   assert.equal(patch.upload, null);
-  assert.deepEqual(patch.body.attachments, [{id: second.attachments[0].id}]);
+  assert.deepEqual(patch.body.attachments, [{id: renewed.attachments[0].id}]);
   assert.match(ctx.index().embeds[0].description, /Affordable Rune.*Source unavailable/);
   ctx.at(start + 4 * HOUR);
   sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [noPrice]);
   await ctx.refresh();
   unavailable = ctx.card(affordable.name);
   assert.match(unavailable.embeds[0].description, /Item unavailable in the latest catalog/);
-  assert.equal(unavailable.attachments[0].id, second.attachments[0].id);
+  assert.equal(unavailable.attachments[0].id, renewed.attachments[0].id);
+  ctx.server.messages.delete(unavailable.id);
+  await ctx.refresh();
+  const rebuilt = ctx.card(affordable.name);
+  assert.notEqual(rebuilt.id, unavailable.id);
+  assert.equal(rebuilt.attachments.length, 1);
+  assert.equal(field(rebuilt, "History (7d)"), field(renewed, "History (7d)"));
   ctx.at(start + 5 * HOUR);
   sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...affordable, price: 0.03}]);
   await ctx.refresh();
   const resumed = ctx.card(affordable.name);
-  assert.equal(resumed.id, first.id);
-  assert.notEqual(resumed.attachments[0].id, second.attachments[0].id);
+  assert.equal(resumed.id, rebuilt.id);
+  assert.notEqual(resumed.attachments[0].id, rebuilt.attachments[0].id);
   assert.equal(field(resumed, "Since added"), "+0.01 Div · +50%");
 });
 

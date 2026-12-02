@@ -128,7 +128,8 @@ export class MarketCommands {
         name: rate.name,
         value: [`**${amount(rate.rate, rate.quote)}**${rate.status === "fresh" ? "" : ` · 🟡 ${statusLabel[rate.status]}`}`,
           `6h ${changeLabel(rate.change6h)} · 24h ${changeLabel(rate.change24h)} · 7d ${changeLabel(rate.change7d)}`,
-          rate.current && formatTime(rate.current.at, this.options.timezone)].filter(Boolean).join("\n"),
+          rate.current && (rate.current.validatedAt === undefined ? formatTime(rate.current.at, this.options.timezone)
+            : `Confirmed unchanged ${formatTime(rate.current.validatedAt, this.options.timezone)}`)].filter(Boolean).join("\n"),
         inline: true,
       })),
       footer: { text: this.context(league, now) },

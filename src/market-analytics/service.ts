@@ -1,4 +1,5 @@
 import { HOUR, positive } from "../model.js";
+import { observationTime, sampleFreshnessAt, unchangedEvidenceAt } from "../market-data/evidence.js";
 import { marketHour } from "../market-data/model.js";
 import type { MarketConfig } from "../market-data/config.js";
 import type { CurrentLeague, MarketGroup, MarketItem, MarketSource, SourceHealth } from "../market-data/model.js";
@@ -62,6 +63,7 @@ export interface DailySourceFreshness {
   source: MarketSource;
   health: SourceHealth | null;
   latestObservationAt: number | null;
+  freshnessAt: number | null;
   ageMs: number | null;
   status: "fresh" | "stale" | "unavailable" | "no_observation";
 }
@@ -117,14 +119,14 @@ class AnalyticsRead {
     private readonly config: AnalyticsConfig,
   ) {}
 
-  private value(raw: StoredObservation): ValuedObservation | null {
+  private value(raw: StoredObservation, validatedAt?: number): ValuedObservation | null {
     if (raw.fetchedAt > this.now) return null;
     let rates = this.rates.get(raw.sampleId);
     if (!rates) {
       rates = this.store.sampleRates(this.league, raw.sampleId);
       this.rates.set(raw.sampleId, rates);
     }
-    return valueObservation(raw, rates, this.config.maxAgeMs);
+    return valueObservation(raw, rates, this.config.maxAgeMs, validatedAt);
   }
 
   health({ type, family }: MarketSource) {
@@ -137,11 +139,25 @@ class AnalyticsRead {
     if (health?.status === "unavailable") return { status: "source_unavailable", current: null };
     if (health?.status === "stale") return { status: "stale", current: null };
     if (!raw) return { status: health?.lastChangedAt != null ? "missing_from_latest" : "no_observation", current: null };
-    const value = this.value(raw);
-    if (!value || this.now - value.at > this.config.maxAgeMs)
+    const validatedAt = health ? unchangedEvidenceAt(health, raw) : undefined;
+    const value = this.value(raw, validatedAt);
+    if (!value || this.now - (validatedAt ?? sampleFreshnessAt(raw)) > this.config.maxAgeMs)
       return { status: "stale", current: null };
     const status = !positive(raw.price) ? "no_price" : value[quote] === null ? "missing_rate" : "fresh";
     return { status, current: value };
+  }
+
+  sourceFreshness(source: MarketSource, health: SourceHealth | null): DailySourceFreshness {
+    const [raw] = this.latest(source);
+    const latestObservationAt = raw ? observationTime(raw) : null;
+    const validatedAt = health && raw ? unchangedEvidenceAt(health, raw) : undefined;
+    const freshnessAt = validatedAt ?? (raw ? sampleFreshnessAt(raw) : null);
+    const ageMs = freshnessAt === null ? null : Math.max(0, this.now - freshnessAt);
+    const status = health?.status === "unavailable" ? "unavailable"
+      : health?.status === "stale" ? "stale"
+      : !raw ? "no_observation"
+      : !this.value(raw, validatedAt) || ageMs! > this.config.maxAgeMs ? "stale" : "fresh";
+    return { source, health, latestObservationAt, freshnessAt, ageMs, status };
   }
 
   latest(source: MarketSource, key?: string) {
@@ -149,9 +165,15 @@ class AnalyticsRead {
   }
 
   lastKnown(key: string): ValuedObservation | null {
+    let to = marketHour(this.now);
     for (const raw of this.store.itemObservationsNewestFirst(this.league, key, this.now)) {
+      for (const { sample, validatedAt } of this.store.validatedHistory(this.league, key, raw.hour + 1, to, this.now, true)) {
+        const confirmed = this.value(sample, validatedAt);
+        if (confirmed && (confirmed.divine !== null || confirmed.exalted !== null)) return confirmed;
+      }
       const value = this.value(raw);
       if (value && (value.divine !== null || value.exalted !== null)) return value;
+      to = raw.hour;
     }
     return null;
   }
@@ -180,6 +202,10 @@ class AnalyticsRead {
   private *points(key: string, quote: PriceQuote, from: number, to: number, earliestAt = 0): IterableIterator<PricePoint> {
     for (const raw of this.store.history(this.league, key, from, to)) {
       const priced = point(this.value(raw), quote);
+      if (priced && priced.at >= earliestAt) yield priced;
+    }
+    for (const { sample, validatedAt } of this.store.validatedHistory(this.league, key, from, to, this.now)) {
+      const priced = point(this.value(sample, validatedAt), quote);
       if (priced && priced.at >= earliestAt) yield priced;
     }
   }
@@ -301,21 +327,7 @@ export class MarketAnalytics {
     return this.read(now, (read) => {
       const catalog = new Map(this.store.catalog(read.league).map((item) => [item.key, item]));
       const sources = this.config.sources.map((source) => ({ ...source, health: read.health(source) }));
-      const sourceFreshness: DailySourceFreshness[] = sources.map((source) => {
-        const [raw] = read.latest(source);
-        const cacheAge = typeof raw?.cacheAgeSeconds === "number" && raw.cacheAgeSeconds >= 0
-          ? raw.cacheAgeSeconds * 1000 : 0;
-        const latestObservationAt = raw
-          ? raw.sourceObservedAt ?? Math.max(0, raw.fetchedAt - cacheAge) : null;
-        const ageMs = latestObservationAt === null ? null : Math.max(0, now - latestObservationAt);
-        const invalidTime = raw !== undefined && (raw.fetchedAt > now || latestObservationAt! > raw.fetchedAt);
-        const status = source.health?.status === "unavailable" ? "unavailable"
-          : source.health?.status === "stale" ? "stale"
-          : latestObservationAt === null ? "no_observation"
-            : invalidTime || ageMs! > config.maxAgeMs ? "stale" : "fresh";
-        return { source: { type: source.type, family: source.family }, health: source.health,
-          latestObservationAt, ageMs, status };
-      });
+      const sourceFreshness = sources.map(({ type, family, health }) => read.sourceFreshness({ type, family }, health));
       const groupStatus = Object.fromEntries(([
         "core_currency", "currency_movers", "socketables", "crafting", "lineage_supports", "popular_uniques", "boss_fragments",
       ] as MarketGroup[]).map((group) => [group, emptyGroupStatus()])) as Record<MarketGroup, DailyGroupStatus>;

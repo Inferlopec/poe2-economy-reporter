@@ -34,7 +34,7 @@ function movementSettings(config: AlertConfig, observation: AlertObservation): A
 }
 
 function acquiredInHour(observation: AlertObservation, collectedHour: number): boolean {
-  return observation.current.observation.hour === collectedHour;
+  return observation.current.validatedAt === undefined && observation.current.observation.hour === collectedHour;
 }
 
 function makeSignal(

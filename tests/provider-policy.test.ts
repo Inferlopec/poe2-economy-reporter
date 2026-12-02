@@ -233,11 +233,11 @@ test("cache defers requests, 304 refreshes its validator, and market views do no
       if (cycle === 0) return quote(2, {ETag: '"first"', "Cache-Control": 'public, max-age="4500"', Age: "300"});
       if (cycle === 2) {
         assert.equal(headers.get("If-None-Match"), '"first"');
-        return response(304, {ETag: '"second"'});
+        return response(304, {ETag: 'W/"first"'});
       }
-      assert.equal(headers.get("If-None-Match"), cycle < 5 ? '"second"' : null);
+      assert.equal(headers.get("If-None-Match"), cycle < 5 ? 'W/"first"' : null);
       if (cycle === 3) return quote(4, {"Cache-Control": "public, max-age=60", Age: "90"});
-      return cycle === 4 ? response(304, {"Cache-Control": "no-store, max-age=7200", ETag: '"discard"'})
+      return cycle === 4 ? response(304, {"Cache-Control": "no-store, max-age=7200", ETag: '"first"'})
         : quote(5, {"Cache-Control": "no-store", ETag: '"discard-again"'});
     });
     const signal = new AbortController().signal;
@@ -250,7 +250,7 @@ test("cache defers requests, 304 refreshes its validator, and market views do no
     await harness.pause(HOUR);
     cycle = 2;
     await poll();
-    assert.equal(store.sourceHealth("Currency", "exchange").etag, '"second"');
+    assert.equal(store.sourceHealth("Currency", "exchange").etag, 'W/"first"');
     await harness.pause(HOUR);
     cycle = 3;
     await poll();

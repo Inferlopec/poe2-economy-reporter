@@ -1,4 +1,5 @@
 import { HOUR, positive } from "../model.js";
+import { observationTime, sampleFreshnessAt } from "../market-data/evidence.js";
 import { marketHour } from "../market-data/model.js";
 import type { ActivityKind } from "../market-data/model.js";
 import { toQuote } from "../market-data/quotes.js";
@@ -10,7 +11,7 @@ export type TimeBasis = "source" | "cache_age" | "first_retrieval";
 export type PricePoint = {
   observation: StoredObservation;
   at: number;
-  timeBasis: TimeBasis;
+  timeBasis: TimeBasis | "revalidated";
   quote: PriceQuote;
   price: number;
 };
@@ -19,6 +20,7 @@ export interface ValuedObservation {
   observation: StoredObservation;
   at: number;
   timeBasis: TimeBasis;
+  validatedAt?: number;
   divine: number | null;
   exalted: number | null;
   activity: Activity | null;
@@ -34,14 +36,15 @@ export interface PriceChange {
 export const referenceToleranceMs = HOUR;
 
 export function valueObservation(
-  observation: StoredObservation, rates: ReadonlyMap<string, number>, maxAgeMs: number,
+  observation: StoredObservation, rates: ReadonlyMap<string, number>, maxAgeMs: number, validatedAt?: number,
 ): ValuedObservation | null {
   const { sourceObservedAt, cacheAgeSeconds, fetchedAt, price, priceUnit, activity, activityKind, activityUnit } = observation;
   if (!Number.isFinite(fetchedAt)) return null;
   const cacheAge = typeof cacheAgeSeconds === "number" && Number.isSafeInteger(cacheAgeSeconds) &&
     cacheAgeSeconds >= 0 ? cacheAgeSeconds : null;
-  const at = sourceObservedAt ?? (fetchedAt - (cacheAge ?? 0) * 1000);
-  if (!Number.isFinite(at) || at < 0 || at > fetchedAt || fetchedAt - at > maxAgeMs)
+  const at = observationTime({ sourceObservedAt, fetchedAt, cacheAgeSeconds: cacheAge });
+  if (!Number.isFinite(at) || at < 0 || at > fetchedAt ||
+      (validatedAt === undefined && fetchedAt - sampleFreshnessAt(observation) > maxAgeMs))
     return null;
 
   const timeBasis = sourceObservedAt !== null ? "source" : cacheAge !== null ? "cache_age" : "first_retrieval";
@@ -54,7 +57,7 @@ export function valueObservation(
     if (turnover !== null) normalizedActivity = { kind: activityKind, value: turnover };
   }
   return {
-    observation, at, timeBasis, activity: normalizedActivity,
+    observation, at, timeBasis, ...(validatedAt === undefined ? {} : { validatedAt }), activity: normalizedActivity,
     divine: positive(price) ? toQuote(price, priceUnit, "divine", rates.get("divine")) : null,
     exalted: positive(price) ? toQuote(price, priceUnit, "exalted", rates.get("exalted")) : null,
   };
@@ -63,8 +66,9 @@ export function valueObservation(
 export function point(value: ValuedObservation | null, quote: PriceQuote): PricePoint | null {
   const price = value?.[quote];
   if (!value || !positive(price)) return null;
-  const { observation, at, timeBasis } = value;
-  return { observation, at, timeBasis, quote, price };
+  const { observation, at, timeBasis, validatedAt } = value;
+  return { observation, at: validatedAt ?? at,
+    timeBasis: validatedAt === undefined ? timeBasis : "revalidated", quote, price };
 }
 
 function sameSeries(a: PricePoint, b: PricePoint): boolean {
