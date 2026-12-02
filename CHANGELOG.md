@@ -1,17 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-rc.2
 
 - Keep a pinned command guide in Market and restore it after deletion.
 - Rotate reporter logs in the standard Docker Compose deployment.
 - Allow an explicit Warmup exception for one league ID when enabling Warmup mid-league.
-
 - Pace hourly poe.ninja collection, retain provider-wide HTTP 429 cooldowns and HTTP 403 blocks across restarts, and expose 24-hour request diagnostics in `market-status`.
 - Attribute market reports, command replies, Chase cards, alerts, and PNG charts to poe.ninja.
-
 - Fix premature Fluxer Gateway reconnects when an ACK for a server-requested heartbeat arrives after the next scheduled heartbeat tick. Attempt to resume after a server heartbeat timeout.
 - Remove unknown or malformed `!poe` commands in Market after the bot's full error response is confirmed.
 - Label each Chase graph with its tracked item name and variant so the separate PNG can be matched to its card.
+
+### Upgrade from 0.4.0-rc.1
+
+Follow the [installation guide for 0.4.0-rc.2](https://github.com/Inferlopec/poe2-economy-reporter/blob/v0.4.0-rc.2/docs/INSTALLATION.md#upgrade-from-040-rc1) to back up SQLite, keep the existing volume, and update Compose. Grant `PIN_MESSAGES` in Market for the pinned command guide.
 
 ## 0.4.0-rc.1
 

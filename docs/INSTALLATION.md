@@ -10,12 +10,12 @@ This guide installs the Fluxer release candidate using the deployment files from
 
 ## Download the tagged deployment files
 
-Create an empty directory for this installation, then download the compose file and templates from the release tag. The tag is `v0.4.0-rc.1`; use that same tag for every file.
+Create an empty directory for this installation, then download the compose file and templates from the release tag. Use `v0.4.0-rc.2` for every file.
 
 ```sh
 mkdir poe2-economy-reporter
 cd poe2-economy-reporter
-VERSION=v0.4.0-rc.1
+VERSION=v0.4.0-rc.2
 BASE="https://raw.githubusercontent.com/Inferlopec/poe2-economy-reporter/${VERSION}"
 curl -fSLo compose.yaml "$BASE/compose.yaml"
 curl -fSLo .env.example "$BASE/.env.example"
@@ -24,7 +24,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-The compose file pins `ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.1` and `linux/amd64`. Confirm that the release image is available before starting:
+The compose file pins `ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.2` and `linux/amd64`. Confirm that the release image is available before starting:
 
 ```sh
 docker compose pull
@@ -75,9 +75,9 @@ docker compose exec reporter node dist/cli.js market-status
 
 Startup initializes SQLite. The first valid league discovery selects the current trade league. Daily runs at 09:00 `Europe/Riga`. The health check verifies database access. Use `market-status` and the service logs to check Fluxer connectivity, source freshness, league selection, delivery, cleanup, and disk usage.
 
-## poe.ninja collection and provider recovery
+Confirm that Market has one pinned welcome message. From a human Fluxer account, send an ordinary message followed by `!poe help` in the Market channel. Confirm that the bot replies once, removes the completed command, and leaves the ordinary message in place. If Chase is configured, confirm that its channel has one pinned watchlist index.
 
-This section describes the provider safeguards in the current repository checkout. The already-published `0.4.0-rc.1` image predates these changes; its CLI does not include `--clear-provider-block`. Use a source build containing this milestone for the commands below. No new release image is published by this change.
+## poe.ninja collection and provider recovery
 
 Run one collector for a given installation. The collector uses UTC-hour windows, a random 0–60 second startup delay, serial requests with two seconds between request starts, a 20-second timeout, and at most one transient retry after five seconds. These are application safeguards; they are not numerical limits published by poe.ninja. Collection and a `Retry-After` pause survive container restarts through the same SQLite volume. Separate installations with separate volumes do not share cooldown state and can multiply aggregate requests, so do not run multiple independent collectors for the same operator workload.
 
@@ -98,8 +98,6 @@ docker compose -f compose.market.yaml stop market
 docker compose -f compose.market.yaml run --rm --no-deps market market-status --clear-provider-block
 docker compose -f compose.market.yaml up -d market
 ```
-
-Confirm that Market has one pinned welcome message. From a human Fluxer account, send an ordinary message followed by `!poe help` in the Market channel. Confirm that the bot replies once, removes the completed command, and leaves the ordinary message in place. If Chase is configured, confirm that its channel has one pinned watchlist index.
 
 ## Restart, update, and back up
 
@@ -131,6 +129,14 @@ docker compose up -d
 Use plain `docker compose down` when you need to remove the container and keep its volume. The `-v` flag removes the volume.
 
 The standard Compose service rotates its Docker JSON logs at 10 MB per file and keeps up to three files. Apply the updated Compose file with `docker compose up -d` to recreate the reporter while keeping the SQLite volume.
+
+## Upgrade from 0.4.0-rc.1
+
+Follow [Restart, update, and back up](#restart-update-and-back-up), keeping your existing `.env`, optional YAML, Compose project name, and named volume. Use the tagged RC2 `compose.yaml` to pick up log rotation and reapply any optional YAML mount. Run the Market check in [Check configuration and start](#check-configuration-and-start) after granting the bot `PIN_MESSAGES` in Market.
+
+The first writable database open upgrades SQLite from schema v6 to v7 and preserves market history and delivery state. To roll back, stop RC2 and restore the pre-upgrade backup before starting RC1 with its Compose file. RC1 cannot open a v7 database.
+
+For a standalone collector, follow the same backup and update procedure using `docker compose -f compose.market.yaml` and the `market` service in place of `reporter`. After backing up, replace `compose.market.yaml` with the tagged RC2 copy and keep the existing Compose project name, `market-data` volume, and any optional YAML mount.
 
 ## Upgrade from Gryt or the earlier webhook deployment
 

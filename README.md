@@ -15,7 +15,7 @@ The current checkout includes the standalone market collector, shared analytics,
 
 ## Installation and operation
 
-Follow the [installation guide](docs/INSTALLATION.md) for the image-based Docker Compose setup, least-privilege Fluxer permissions, configuration preflight, upgrades, health checks, diagnostics, and recovery. The default Compose file uses the pinned `0.4.0-rc.1` Linux/amd64 image. A separate overlay is available for source builds and development.
+Follow the [installation guide](docs/INSTALLATION.md) for the image-based Docker Compose setup, least-privilege Fluxer permissions, configuration preflight, upgrades, health checks, diagnostics, and recovery. The default Compose file uses the pinned `0.4.0-rc.2` Linux/amd64 image. A separate overlay is available for source builds and development.
 
 ## Daily report
 

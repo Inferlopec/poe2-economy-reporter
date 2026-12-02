@@ -9,7 +9,7 @@ These records preserve dated test runs, live-service probes, and measured benchm
 - [M7 price alerts (2026-12-01)](2026-12-01-market-alerts.md) — local analytics, delivery recovery, Warmup, and schema migration checks.
 - [M9 lifecycle and retention (2026-12-01)](2026-12-01-lifecycle-retention.md) — cleanup, rollover, SQLite benchmarks, and the Fluxer attachment storage gate.
 - [0.4.0-rc.1 release readiness (2026-12-01)](2026-12-01-release-candidate.md) — local image, clean Compose installation, recovery and release follow-up.
-
+- [0.4.0-rc.2 release readiness (2026-12-02)](2026-12-02-release-candidate-2.md) — release preflight, local image and SQLite upgrade from RC1.
 - [M11 provider safeguards and documentation (2026-12-02)](2026-12-02-provider-maintenance.md) — request policy, restart and migration, synthetic fixtures, and link audit.
 
 Current external contracts and repeatable procedures are in [integration guides](../integrations/README.md).
