@@ -232,7 +232,9 @@ Apply applicable minimum item price and activity eligibility from section 4.2, n
 
 ### 9.2 League Warmup
 
-M7 uses a seven-day Warmup measured in elapsed hours from the persisted league selection time. This also applies when a new installation first selects a league already in progress.
+By default, Warmup runs for seven days from the persisted league selection time, including on an installation that first selects a league already in progress.
+
+With Warmup enabled, `league_warmup.skip_for_league_id` skips it for the exact provider ID in `market-status` under `league.id`. The exception applies to both new and existing databases and is reported as `warmup.state: skipped`. Base alert thresholds, history and confirmation requirements apply throughout the exception. When valid discovery selects a different league, Warmup starts at Launch with the new selection time.
 
 | Phase | Age | Percent-threshold multiplier | Core rate alerts | Item price alerts |
 |---|---|---:|---|---|
@@ -259,7 +261,9 @@ Respect retry-after and API limits. When delivery is unavailable, keep collectin
 
 ## 10. Fluxer integration and message retention
 
-One bot identity for every channel, Bot REST API and Gateway (for text commands). No webhook transport or separate retention bot. Use configurable self-hosted base URL, discover/validate API version and gateway endpoint as documented, and support reconnect/resume/backoff. Verify installed-version permissions and gateway events/intents. The bot needs channel visibility, send and embed rights, attachment uploads, access to its own message edits and deletions, and pin rights in Chase. Verify `READ_MESSAGE_HISTORY` in channels where the bot reconciles messages. Fluxer can return `404 UNKNOWN_MESSAGE` for messages outside the visible history, so confirm that the message is absent before recreating a card or index. Do not request Administrator unless independently required by a documented, approved deployment decision. Prevent mentions from user-derived content. Keep token in environment (`FLUXER_BOT_TOKEN`), not committed YAML or logs.
+One bot identity for every channel, Bot REST API and Gateway (for text commands). No webhook transport or separate retention bot. Use configurable self-hosted base URL, discover/validate API version and gateway endpoint as documented, and support reconnect/resume/backoff. Verify installed-version permissions and gateway events/intents. The bot needs channel visibility, send and embed rights, attachment uploads, access to its own message edits and deletions, and pin rights in Market and Chase. Verify `READ_MESSAGE_HISTORY` in channels where the bot reconciles messages. Fluxer can return `404 UNKNOWN_MESSAGE` for messages outside the visible history, so confirm that the message is absent before recreating a persistent message. Do not request Administrator unless independently required by a documented, approved deployment decision. Prevent mentions from user-derived content. Keep token in environment (`FLUXER_BOT_TOKEN`), not committed YAML or logs.
+
+Maintain one bot-owned pinned welcome message in the configured Market channel. Describe the bot's features and give an example for every Market command, including the Chase subcommands. Edit the same message when the content changes, restore its pin if removed, and recreate it after confirmed deletion. Preserve it through restarts, retention passes and league rollover.
 
 Preserve the Chase message ID on update. Upload the new chart as an ordinary attachment, keep the old chart attached until authenticated readback confirms the new one, then delete the old attachment explicitly. See the [Fluxer integration contract](integrations/FLUXER.md) for the verified requests.
 

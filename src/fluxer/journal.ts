@@ -240,6 +240,24 @@ export class DeliveryJournal {
         retentionKindForKey(key), instance, bot, key);
   }
 
+  edited(instance: string, bot: string, key: string, digest: string): void {
+    this.db.prepare(`UPDATE fluxer_delivery SET digest = ? WHERE instance = ? AND bot = ? AND key = ? AND state = 'sent'`)
+      .run(digest, instance, bot, key);
+  }
+
+  revisePending(instance: string, bot: string, key: string, digest: string): void {
+    this.db.prepare(`UPDATE fluxer_delivery SET digest = ? WHERE instance = ? AND bot = ? AND key = ?
+      AND state = 'pending' AND attemptedAt IS NULL`).run(digest, instance, bot, key);
+  }
+
+  reopenDeleted(instance: string, bot: string, key: string, digest: string, nonce: string, now: number): boolean {
+    return this.db.prepare(`UPDATE fluxer_delivery SET state = 'pending', digest = ?, nonce = ?, eligibleUntil = ?,
+      requestedAt = ?, attemptedAt = NULL, retryVersion = NULL, checkedAt = ?, message = NULL,
+      deliveredAt = NULL, expiresAt = NULL, rolloverRequested = 0, rolloverAt = NULL, retentionCheckedAt = NULL
+      WHERE instance = ? AND bot = ? AND key = ? AND state = 'deleted'`)
+      .run(digest, nonce, Number.MAX_SAFE_INTEGER, now, now, instance, bot, key).changes === 1;
+  }
+
   unresolved(instance: string, bot: string, guild: string, channel: string, before: number): DeliveryRow[] {
     return this.db.prepare(`SELECT * FROM fluxer_delivery
       WHERE instance = ? AND bot = ? AND guild = ? AND channel = ? AND state = 'unknown' AND checkedAt <= ?

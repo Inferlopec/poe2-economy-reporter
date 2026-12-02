@@ -40,7 +40,7 @@ Grant the bot only the channel permissions it needs:
 | --- | --- | --- |
 | `VIEW_CHANNEL`, `SEND_MESSAGES`, `EMBED_LINKS`, `READ_MESSAGE_HISTORY` | Every configured channel | Commands, embeds, and bounded reconciliation of bot messages |
 | `ATTACH_FILES` | Market and Chase | Upload chart images |
-| `PIN_MESSAGES` | Chase | Maintain the shared watchlist index |
+| `PIN_MESSAGES` | Market and Chase | Maintain the Market welcome and shared watchlist index |
 | `MANAGE_MESSAGES` | Market only | Remove user-authored commands after a [confirmed Market response](SPECIFICATION.md#10-fluxer-integration-and-message-retention) |
 
 The bot edits and deletes its own messages; do not grant `ADMINISTRATOR`. If Daily is enabled, `FLUXER_DAILY_CHANNEL_ID` is required. The Market channel is always required. Set `FLUXER_CHASE_CHANNEL_ID` to enable Chase, and set `FLUXER_ALERTS_CHANNEL_ID` to publish alerts. All configured channels must be text channels in the configured community. See the [Fluxer integration guide](integrations/FLUXER.md) for message recovery, server-version checks, and delivery limits.
@@ -99,7 +99,7 @@ docker compose -f compose.market.yaml run --rm --no-deps market market-status --
 docker compose -f compose.market.yaml up -d market
 ```
 
-From a human Fluxer account, send an ordinary message followed by `!poe help` in the Market channel. Confirm that the bot replies once, removes the completed command, and leaves the ordinary message in place. If Chase is configured, confirm that its channel has one pinned watchlist index.
+Confirm that Market has one pinned welcome message. From a human Fluxer account, send an ordinary message followed by `!poe help` in the Market channel. Confirm that the bot replies once, removes the completed command, and leaves the ordinary message in place. If Chase is configured, confirm that its channel has one pinned watchlist index.
 
 ## Restart, update, and back up
 
@@ -129,6 +129,8 @@ docker compose up -d
 ```
 
 Use plain `docker compose down` when you need to remove the container and keep its volume. The `-v` flag removes the volume.
+
+The standard Compose service rotates its Docker JSON logs at 10 MB per file and keeps up to three files. Apply the updated Compose file with `docker compose up -d` to recreate the reporter while keeping the SQLite volume.
 
 ## Upgrade from Gryt or the earlier webhook deployment
 
@@ -177,4 +179,5 @@ docker compose -f compose.market.yaml -f compose.market.build.yaml up -d --build
 | Container stays unhealthy | Read the Reporter logs and check that its named volume is writable and only one Reporter uses it. |
 | Market replies are absent | Check Gateway logs, the community and Market channel IDs, the bot token, and the channel's view, history, send and embed permissions. |
 | A completed Market command remains visible | Check the bot's `MANAGE_MESSAGES` grant in Market and the command cleanup status. Incomplete and ambiguous replies leave the command in place. |
+| The Market welcome is missing or unpinned | Check the bot's `PIN_MESSAGES` and `READ_MESSAGE_HISTORY` grants in Market and look for `fluxer_market_welcome` in the logs. |
 | Rates or reports show missing data | Check league selection and source health in `market-status`. A fresh installation builds comparative history over time. |

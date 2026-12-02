@@ -10,7 +10,7 @@ import { MarketStore } from "../dist/market-data/store.js";
 import { coreCurrencies, publicationGroup } from "../dist/market-data/taxonomy.js";
 import { change, point, referenceChange, summarizeHistory, valueObservation } from "../dist/market-analytics/prices.js";
 import { alertThresholdExceedance, compareAlertPriority, midranks, rankDailyMovers, rankEligibleMovements } from "../dist/market-analytics/ranking.js";
-import { MarketAnalytics } from "../dist/market-analytics/service.js";
+import { currentLeagueWarmup, MarketAnalytics } from "../dist/market-analytics/service.js";
 import { leagueWarmup } from "../dist/market-analytics/warmup.js";
 
 const now = Date.UTC(2026, 10, 30, 14);
@@ -156,6 +156,10 @@ test("M2 config validates units, weights, limits and socketable overrides", () =
     [{ ranking: { weights: { percent: 0, absolute: 0, activity: 0 } } }, /positive weight/],
     [{ ranking: { weights: { percent: -0.1 } } }, /percent/],
     [{ league_warmup: { launch_hours: 96 } }, /boundaries/],
+    [{ league_warmup: { skip_for_league_id: "" } }, /skip_for_league_id/],
+    [{ league_warmup: { skip_for_league_id: " Trade" } }, /skip_for_league_id/],
+    [{ league_warmup: { skip_for_league_id: "Trade " } }, /skip_for_league_id/],
+    [{ league_warmup: { skip_for_league_id: 42 } }, /skip_for_league_id/],
   ]) assert.throws(() => marketConfig(input), expected);
 });
 
@@ -186,9 +190,48 @@ test("Warmup uses elapsed hours across DST and rejects missing, mismatched and f
   assert.equal(disabled.percentMultiplier, 1);
   assert.equal(disabled.itemsAllowed, true);
   assert.equal(disabled.mechanicsAllowed, false);
+  const skippedSettings = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } }).analytics.warmup;
+  const skipped = leagueWarmup("Trade", start, start.at, skippedSettings);
+  assert.deepEqual(skipped, { state: "skipped", phase: null, leagueDay: null, percentMultiplier: 1,
+    coreAllowed: true, itemsAllowed: true, mechanicsAllowed: false });
+  assert.equal(leagueWarmup("trade", { ...start, leagueId: "trade" }, start.at, skippedSettings).phase, "launch");
+  assert.equal(leagueWarmup("Trade", start, start.at, { ...skippedSettings, enabled: false }).state, "disabled");
+  const delayedMechanics = { ...skippedSettings, stabilizationUntilHours: 240 };
+  assert.equal(leagueWarmup("Trade", start, start.at + 168 * HOUR, delayedMechanics).mechanicsAllowed, false);
+  assert.equal(leagueWarmup("Trade", start, start.at + 240 * HOUR, delayedMechanics).mechanicsAllowed, true);
   const shorter = { ...settings, launchHours: 12, earlyUntilHours: 24, stabilizationUntilHours: 48 };
   assert.equal(leagueWarmup("Trade", start, start.at + 48 * HOUR, shorter).mechanicsAllowed, false);
   assert.equal(leagueWarmup("Trade", start, start.at + 168 * HOUR, shorter).mechanicsAllowed, true);
+});
+
+test("Warmup league skip survives database reopen and stops matching after verified rollover", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "reporter-warmup-skip-"));
+  const path = join(dir, "market.sqlite");
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } }).analytics;
+  t.after(async () => await rm(dir, { recursive: true, force: true }));
+  let store = new MarketStore(path);
+  try {
+    const initial = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null,
+      health("leagues", "discovery", now));
+    assert.ok(initial);
+    assert.equal(currentLeagueWarmup(initial, now, config).state, "skipped");
+  } finally {
+    store.close();
+  }
+
+  store = new MarketStore(path);
+  try {
+    const reopened = store.currentLeague();
+    assert.equal(reopened?.id, "Trade");
+    assert.equal(currentLeagueWarmup(reopened, now, config).state, "skipped");
+    const next = store.recordDiscovery(reopened, { id: "Next Trade", name: "Next Trade" }, null,
+      health("leagues", "discovery", now + HOUR));
+    assert.ok(next);
+    assert.equal(currentLeagueWarmup(next, now + HOUR, config).phase, "launch");
+    assert.equal(currentLeagueWarmup(next, now + HOUR, config).itemsAllowed, false);
+  } finally {
+    store.close();
+  }
 });
 
 function candidate(id, old, latest, activity, group = "socketables", kind = "turnover", source = runes) {

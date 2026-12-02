@@ -25,7 +25,9 @@ unset FLUXER_API_URL FLUXER_WEB_URL FLUXER_BOT_TOKEN FLUXER_GUILD_ID FLUXER_MARK
 mkdir "$scratch/fixtures"
 cp tests/fixtures/market-data/{leagues,Currency}.json "$scratch/fixtures/"
 sed 's/^      # - \(\.\/config\.market\.yaml:\)/      - \1/' compose.yaml >"$scratch/compose.yaml"
-sed 's/^  market_hours: 24$/  market_hours: 25/' config.market.example.yaml >"$scratch/config.market.yaml"
+sed -e 's/^  market_hours: 24$/  market_hours: 25/' \
+  -e 's/^  # skip_for_league_id: .*$/  skip_for_league_id: "Forbidden Rites"/' \
+  config.market.example.yaml >"$scratch/config.market.yaml"
 sed -e 's|^FLUXER_API_URL=.*|FLUXER_API_URL=https://fluxer.invalid/api|' \
   -e 's/^FLUXER_BOT_TOKEN=$/FLUXER_BOT_TOKEN=compose-smoke-token-placeholder/' \
   -e 's/^FLUXER_GUILD_ID=$/FLUXER_GUILD_ID=1/' \
@@ -87,6 +89,14 @@ assert.deepEqual(
 JS
 
 compose up -d --wait --wait-timeout 60
+docker inspect --format '{{json .HostConfig.LogConfig}}' "$(compose ps -q reporter)" |
+  node -e '
+    const assert = require("node:assert/strict");
+    const {Type, Config} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(Type, "json-file");
+    assert.equal(Config["max-size"], "10m");
+    assert.equal(Config["max-file"], "3");
+  '
 for (( attempt=0; attempt<60; attempt++ )); do
   compose exec -T reporter node dist/cli.js market-status >"$scratch/before.json"
   compose logs --no-color reporter >"$scratch/reporter.log"
@@ -119,9 +129,11 @@ assert.equal(before.league.id, "Forbidden Rites");
 assert.ok(["changed", "unchanged"].includes(currency.status));
 assert.equal(before.sources.find(source => source.endpoint === "UniqueWeapons").status, "unavailable");
 assert.equal(before.retentionConfig.marketHours, 25);
+assert.equal(before.warmup.state, "skipped");
 assert.ok(Number.isInteger(before.latestCurrencyHour));
 assert.deepEqual(after.league, before.league);
+assert.deepEqual(after.warmup, before.warmup);
 assert.deepEqual(after.catalog, before.catalog);
 assert.ok(after.latestCurrencyHour >= before.latestCurrencyHour);
 JS
-echo "Compose preflight, config override, health, degraded collection, graceful stop, backup and named-volume recreation passed"
+echo "Compose preflight, config overrides, log rotation, health, degraded collection, graceful stop, backup and named-volume recreation passed"

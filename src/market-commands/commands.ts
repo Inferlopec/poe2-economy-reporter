@@ -27,7 +27,7 @@ const moverPageSize = 16;
 const isPeriod = (value: string): value is HistoryPeriod =>
   value === "24h" || value === "7d" || value === "30d" || value === "league";
 
-const usage = {
+export const marketCommandUsage = {
   help: "!poe help",
   rates: "!poe rates",
   price: "!poe price <name>",
@@ -39,6 +39,7 @@ const usage = {
   "chase list": "!poe chase list",
   select: "!poe select <number>",
 };
+const usage = marketCommandUsage;
 
 export const marketHelp: Message = { embeds: [{
   title: "PoE2 Economy Reporter",

@@ -159,6 +159,7 @@ export async function marketCommand(
         }),
         fluxer && rest ? () => runFluxer(fluxer, store.delivery, log, controller.signal, rest, {
           market, commandCleanup: store.commandCleanup, leagueGeneration: () => store.currentLeague()?.generation ?? null,
+          welcome: {chaseAvailable: Boolean(chase)},
         }) : undefined,
         daily ? () => daily.run(controller.signal) : undefined,
         chase ? () => chase.run(controller.signal) : undefined,

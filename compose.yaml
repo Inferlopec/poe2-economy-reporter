@@ -4,6 +4,11 @@ services:
     image: ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.1
     platform: linux/amd64
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       FLUXER_API_URL: ${FLUXER_API_URL:-}
       FLUXER_WEB_URL: ${FLUXER_WEB_URL:-}

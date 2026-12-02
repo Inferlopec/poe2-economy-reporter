@@ -2,7 +2,7 @@ import { HOUR } from "../model.js";
 import type { WarmupPhase, WarmupSettings } from "./config.js";
 
 export interface Warmup {
-  state: "known" | "unknown" | "disabled";
+  state: "known" | "unknown" | "disabled" | "skipped";
   phase: WarmupPhase | null;
   leagueDay: number | null;
   percentMultiplier: number | null;
@@ -22,10 +22,11 @@ export function leagueWarmup(
   const age = start && start.leagueId === leagueId && Number.isFinite(start.at) &&
     Number.isFinite(now) && start.at <= now ? now - start.at : null;
   const mechanicAgeReady = age !== null && age >= 7 * 24 * HOUR;
+  const mechanicPhaseReady = age !== null && age >= Math.max(7 * 24, settings.stabilizationUntilHours) * HOUR;
 
-  if (!settings.enabled)
-    return { state: "disabled", phase: null, leagueDay: null, percentMultiplier: 1,
-      coreAllowed: true, itemsAllowed: true, mechanicsAllowed: mechanicAgeReady };
+  if (!settings.enabled || settings.skipForLeagueId === leagueId)
+    return { state: !settings.enabled ? "disabled" : "skipped", phase: null, leagueDay: null, percentMultiplier: 1,
+      coreAllowed: true, itemsAllowed: true, mechanicsAllowed: settings.enabled ? mechanicPhaseReady : mechanicAgeReady };
   if (age === null)
     return { state: "unknown", phase: null, leagueDay: null, percentMultiplier: null,
       coreAllowed: false, itemsAllowed: false, mechanicsAllowed: false };

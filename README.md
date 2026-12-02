@@ -9,7 +9,7 @@ The current checkout includes the standalone market collector, shared analytics,
 | Channel | Current use |
 | --- | --- |
 | `#daily` | Scheduled rates, eligible market movements, and source health |
-| `#market` | `!poe` rate, price, history, ranking, Chase, and selection commands |
+| `#market` | Pinned command guide and `!poe` rate, price, history, ranking, Chase, and selection commands |
 | `#chase_items` | Persistent cards and one pinned watchlist index |
 | `#alerts` | Confirmed six-hour currency-rate and item-price moves |
 

@@ -82,6 +82,8 @@ ranking:
 
 league_warmup:
   enabled: true
+  # Optional. Copy the exact league.id from market-status.
+  # skip_for_league_id: "Example Trade"
   launch_hours: 48
   early_until_hours: 96
   stabilization_until_hours: 168

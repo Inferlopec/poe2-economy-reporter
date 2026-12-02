@@ -499,6 +499,8 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
       trackedKeys() { assert.fail("unexpected Chase lookup"); },
     });
   let postCount = 0;
+  const welcomeId = "125";
+  let welcomeMessage: ReturnType<typeof sentWire> | undefined;
   const deletedRequests: string[] = [];
   const results: string[] = [];
   const commandContents = new Map([
@@ -517,6 +519,7 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
       return response({user: {id: bot}, roles: []});
     if (init?.method === "GET" && path.startsWith(`/api/v1/channels/${channel}/messages/`)) {
       const id = path.split("/").at(-1)!;
+      if (id === welcomeId) return response(welcomeMessage);
       const content = commandContents.get(id);
       assert.ok(content, `unexpected command lookup for ${id}`);
       return response({id, channel_id: channel, type: 0, author: {id: owner}, content});
@@ -525,10 +528,21 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
       deletedRequests.push(path.split("/").at(-1)!);
       return new Response(null, {status: 204});
     }
+    if (init?.method === "PUT" && path === `/api/v1/channels/${channel}/pins/${welcomeId}`) {
+      assert.ok(welcomeMessage);
+      welcomeMessage.pinned = true;
+      return new Response(null, {status: 204});
+    }
     assert.equal(init?.method, "POST");
     assert.equal(path, `/api/v1/channels/${channel}/messages`);
-    postCount++;
     const payload = rawBody(init);
+    if (payload.embeds?.[0]?.title === "PoE2 Economy Reporter · Market") {
+      assert.equal(welcomeMessage, undefined);
+      assert.match(payload.embeds[0].description, /!poe chase add headhunter/);
+      welcomeMessage = sentWire(payload, welcomeId);
+      return response(welcomeMessage);
+    }
+    postCount++;
     if (postCount === 1) {
       assert.match(payload.embeds[0].description, /!poe help/);
       return response(sentWire(payload));
@@ -563,6 +577,7 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
   const botWorker = runFluxer(config, store.delivery, () => {}, controller.signal, rest, {
     market, onHelp: (_, id) => results.push(id), commandCleanup: store.commandCleanup,
     leagueGeneration: () => store.currentLeague()?.generation ?? null,
+    welcome: {chaseAvailable: true},
   });
   try {
     await turn();
@@ -588,6 +603,7 @@ test("the bot scopes Market commands, journals multipart PNG responses and ignor
     socket.dispatch(14, "MESSAGE_CREATE", {...message, id: "118", content: "!poe price"});
     await turn();
     assert.equal(postCount, 6);
+    assert.equal(welcomeMessage?.pinned, true);
     assert.deepEqual(results, [remoteId, remoteId]);
     assert.deepEqual(store.commandCleanup.status(), {inFlight: 0, complete: 0, deleted: 5, skipped: 1});
     assert.deepEqual(deletedRequests, ["106", "107", "110", "113", "118"]);

@@ -19,7 +19,7 @@ function matches(message: RemoteMessage, nonce: string): boolean {
     (typeof footer === "string" && (footer === tag || footer.endsWith(` · ${tag}`)));
 }
 
-function digest(message: Message): string {
+export function deliveryDigest(message: Message): string {
   const hash = createHash("sha256");
   hash.update(JSON.stringify({
     content: message.content,
@@ -52,7 +52,7 @@ function retainedInlineImage(message: RemoteMessage): {id: string; filename: str
   throw new FluxerError(null, "owned_message_has_no_application_inline_png");
 }
 
-export type Presence = {state: "present"; message: RemoteMessage} | {state: "absent" | "unknown"};
+export type Presence = {state: "present"; message: RemoteMessage} | {state: "absent"} | {state: "unknown"};
 
 export class OwnedMessages {
   private readonly root: string;
@@ -85,7 +85,7 @@ export class OwnedMessages {
       throw Error("Invalid Fluxer delivery intent");
     validateMessage(message);
     const instance = this.rest.apiURL;
-    const hash = digest(message);
+    const hash = deliveryDigest(message);
     const existing = this.get(key);
     const nonce = existing?.nonce ?? randomBytes(16).toString("hex");
     // Validate the actual wire payload, including its durable marker, before recording an attempt.
@@ -233,6 +233,39 @@ export class OwnedMessages {
     return this.verify(readMessage(data, this.channel), row);
   }
 
+  async editProjection(key: string, message: Message, known: RemoteMessage,
+    signal: AbortSignal): Promise<RemoteMessage> {
+    const row = this.owned(key);
+    this.verify(known, row);
+    const nextDigest = deliveryDigest(message);
+    if (row.digest === nextDigest) return known;
+    const updated = await this.edit(key, message, signal);
+    this.journal.edited(this.rest.apiURL, this.bot, key, nextDigest);
+    return updated;
+  }
+
+  async restore(key: string, message: Message, signal: AbortSignal): Promise<DeliveryRow> {
+    const instance = this.rest.apiURL;
+    const hash = deliveryDigest(message);
+    const row = this.get(key);
+    if (row?.state !== "deleted") throw Error("Only a confirmed deleted Fluxer projection can be restored");
+    if (!this.journal.reopenDeleted(instance, this.bot, key, hash, randomBytes(16).toString("hex"), this.now()))
+      return this.get(key)!;
+    return this.send(key, message, Number.MAX_SAFE_INTEGER, signal);
+  }
+
+  revisePending(key: string, message: Message): void {
+    const row = this.get(key);
+    if (row?.state !== "pending" || row.attemptedAt !== null)
+      throw Error("Only an unattempted Fluxer delivery can be revised");
+    this.journal.revisePending(this.rest.apiURL, this.bot, key, deliveryDigest(message));
+  }
+
+  markAbsent(key: string): void {
+    this.owned(key);
+    this.journal.deleted(this.rest.apiURL, this.bot, key);
+  }
+
   async deleteAttachment(key: string, remote: RemoteMessage, id: string, signal: AbortSignal,
     isEligible: () => boolean): Promise<void> {
     const row = this.owned(key);
@@ -254,9 +287,10 @@ export class OwnedMessages {
     return this.journal.discard(this.rest.apiURL, this.bot, key);
   }
 
-  async pin(key: string, pinned: boolean, signal: AbortSignal, isEligible?: () => boolean): Promise<void> {
+  async pin(key: string, pinned: boolean, signal: AbortSignal, isEligible?: () => boolean,
+    known?: RemoteMessage): Promise<void> {
     const row = this.owned(key);
-    const current = await this.presence(key, signal);
+    const current = known ? {state: "present" as const, message: this.verify(known, row)} : await this.presence(key, signal);
     if (current.state !== "present") throw new FluxerError(null, "pin_target_unavailable");
     if (current.message.pinned === pinned) return;
     await this.rest.request(pinned ? "PUT" : "DELETE", `/channels/${this.channel}/pins/${row.message}`,

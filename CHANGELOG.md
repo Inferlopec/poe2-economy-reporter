@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep a pinned command guide in Market and restore it after deletion.
+- Rotate reporter logs in the standard Docker Compose deployment.
+- Allow an explicit Warmup exception for one league ID when enabling Warmup mid-league.
+
 - Pace hourly poe.ninja collection, retain provider-wide HTTP 429 cooldowns and HTTP 403 blocks across restarts, and expose 24-hour request diagnostics in `market-status`.
 - Attribute market reports, command replies, Chase cards, alerts, and PNG charts to poe.ninja.
 

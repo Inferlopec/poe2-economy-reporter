@@ -58,7 +58,7 @@ test("price publication is enabled by an explicit, validated Alerts channel", ()
   assert.throws(() => alertsChannel({FLUXER_ALERTS_CHANNEL_ID: "general"}), /FLUXER_ALERTS_CHANNEL_ID/);
 });
 
-test("hourly publication groups item alerts, recovers an accepted ambiguous POST after restart and suppresses repeats", async t => {
+test("Warmup skip still requires history and confirmation, with durable hourly alert delivery", async t => {
   const dir = await mkdtemp(join(tmpdir(), "reporter-alert-runner-"));
   const path = join(dir, "market.sqlite");
   let store = new MarketStore(path);
@@ -79,7 +79,7 @@ test("hourly publication groups item alerts, recovers an accepted ambiguous POST
     if (calls.length === 1) throw Error("connection lost after storing message");
     return Response.json(message);
   }});
-  const config = marketConfig();
+  const config = marketConfig({league_warmup: {skip_for_league_id: "Trade"}});
   const logs = [];
   const runnerFor = () => new AlertRunner(store, new MarketAnalytics(store, config), config, target,
     async () => new OwnedMessages(store.delivery, rest, bot, target.guild, target.channel, null, () => clock),
@@ -87,7 +87,7 @@ test("hourly publication groups item alerts, recovers an accepted ambiguous POST
       if (key === "Tracked Rune") return chaseLink;
       throw Error("card lookup failed");
     }, () => clock);
-  const league = discover(store, "Trade", now - 240 * HOUR);
+  const league = discover(store, "Trade", now - 8 * HOUR);
   for (const at of [now - 6 * HOUR, now - 5 * HOUR, now - 4 * HOUR]) {
     save(store, league, currency, at, [["divine", 100, null]]);
     save(store, league, runes, at, [["Tracked Rune", 2], ["Falling Rune", 4], ["Low Turnover", 2, 1]]);
@@ -97,6 +97,13 @@ test("hourly publication groups item alerts, recovers an accepted ambiguous POST
     save(store, league, runes, at, [["Tracked Rune", 4], ["Falling Rune", 2], ["Low Turnover", 10, 1]]);
   };
   let runner = runnerFor();
+  clock = now - 3 * HOUR;
+  current(clock);
+  await runner.evaluate(marketHour(clock), signal);
+  assert.equal(calls.length, 0);
+  assert.ok(logs.some(log => log.status === "evaluated" && log.phase === "skipped" && log.qualifying === 0));
+
+  clock = now;
   current(now);
   await runner.evaluate(marketHour(now), signal);
   assert.equal(calls.length, 0);

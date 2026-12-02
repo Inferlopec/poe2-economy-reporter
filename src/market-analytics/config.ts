@@ -33,6 +33,7 @@ export type WarmupPhase = "launch" | "early" | "stabilization" | "established";
 
 export interface WarmupSettings {
   enabled: boolean;
+  skipForLeagueId: string | null;
   launchHours: number;
   earlyUntilHours: number;
   stabilizationUntilHours: number;
@@ -111,9 +112,13 @@ function rankingWeights(raw: unknown): Weights {
 function warmupSettings(raw: unknown): WarmupSettings {
   const path = "league_warmup";
   const warmup = settings(raw, path,
-    ["enabled", "launch_hours", "early_until_hours", "stabilization_until_hours", "multipliers"]);
+    ["enabled", "skip_for_league_id", "launch_hours", "early_until_hours", "stabilization_until_hours", "multipliers"]);
   const enabled = warmup.enabled === undefined ? true : warmup.enabled;
   if (typeof enabled !== "boolean") throw Error("league_warmup.enabled must be a boolean");
+  const skipForLeagueId = warmup.skip_for_league_id;
+  if (skipForLeagueId !== undefined && (typeof skipForLeagueId !== "string" ||
+      skipForLeagueId.length === 0 || skipForLeagueId.trim() !== skipForLeagueId))
+    throw Error("league_warmup.skip_for_league_id must be a non-empty exact league ID without outer whitespace");
   const launchHours = numberSetting(warmup, "launch_hours", 48, path, hours);
   const earlyUntilHours = numberSetting(warmup, "early_until_hours", 96, path, hours);
   const stabilizationUntilHours = numberSetting(warmup, "stabilization_until_hours", 168, path, hours);
@@ -122,7 +127,7 @@ function warmupSettings(raw: unknown): WarmupSettings {
   const multipliers = settings(warmup.multipliers, path + ".multipliers",
     ["launch", "early", "stabilization", "established"]);
   return {
-    enabled, launchHours, earlyUntilHours, stabilizationUntilHours,
+    enabled, skipForLeagueId: skipForLeagueId ?? null, launchHours, earlyUntilHours, stabilizationUntilHours,
     multipliers: {
       launch: numberSetting(multipliers, "launch", 2, path + ".multipliers", positive),
       early: numberSetting(multipliers, "early", 2, path + ".multipliers", positive),

@@ -12,6 +12,7 @@ import { FluxerError, FluxerRest, fluxerFailure } from "./rest.js";
 import { canManageMessages, canReadHistory } from "./permissions.js";
 import { CommandCleanupStore } from "./command-cleanup.js";
 import type { CommandCleanupRow } from "./command-cleanup.js";
+import { MarketWelcome } from "./market-welcome.js";
 
 const responseLifetime = 5 * 60_000;
 
@@ -110,9 +111,11 @@ export async function runFluxer(
   config: FluxerConfig, journal: DeliveryJournal, log: FluxerLog, signal: AbortSignal,
   rest = new FluxerRest(config.apiURL, config.token),
   options: {market?: MarketCommands; onHelp?: (id: string, response: string) => void;
-    commandCleanup?: CommandCleanupStore; leagueGeneration?: () => number | null} = {},
+    commandCleanup?: CommandCleanupStore; leagueGeneration?: () => number | null;
+    welcome?: {chaseAvailable: boolean}} = {},
 ) {
   let messages: OwnedMessages | undefined;
+  let welcome: MarketWelcome | undefined;
   let nonceVersion: string | null = null;
   let lastReconcile: Promise<void> | undefined;
   const cleanupBusy = new Set<string>();
@@ -157,6 +160,7 @@ export async function runFluxer(
           channel: config.channel});
       }
       await checkCommandCleanup(owned);
+      await welcome?.reconcile(signal);
     })().catch(error => {
       if (!signal.aborted) log({component: "fluxer_command_cleanup", status: "degraded",
         channel: config.channel, reason: fluxerFailure(error)});
@@ -171,6 +175,7 @@ export async function runFluxer(
       if (messages?.bot !== bot || nonceVersion !== verifiedVersion) {
         nonceVersion = verifiedVersion;
         messages = new OwnedMessages(journal, rest, bot, config.guild, config.channel, nonceVersion);
+        welcome = options.welcome ? new MarketWelcome(messages, rest, options.welcome.chaseAvailable, log) : undefined;
       }
       reconcile();
     },
