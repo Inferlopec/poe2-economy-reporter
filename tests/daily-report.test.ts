@@ -96,3 +96,30 @@ test("long names are sanitized and large configured results split without droppi
   for (const message of large) validateMessage(message);
   assert.equal(countMovers(large), 1000);
 });
+
+test("Exalted-quoted non-Divine core currencies display Divine equivalent at or above 1 Div", () => {
+  const data = dailyExample(now, { rowsPerSide: 0 });
+  const setCore = (id: string, rate: number, divine: number | null) => {
+    const entry = data.coreRates.find((row) => row.id === id)!;
+    entry.rate = rate;
+    entry.current = { ...entry.current, exalted: entry.quote === "exalted" ? rate : null, divine };
+  };
+  setCore("divine", 500, 1);
+  setCore("chaos", 400, null);
+  setCore("perfect-chaos-orb", 499, 0.999);
+  setCore("perfect-exalted-orb", 1240, 2.154);
+  setCore("annul", 500, 1);
+  setCore("mirror", 800, 800);
+
+  const fields = buildDailyReport(data, now, options)[0].embeds[0].fields;
+  assert.equal(fields[0].value, "**500 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
+  assert.equal(fields[1].value, "**400 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
+  assert.equal(fields[2].value, "**499 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
+  assert.equal(fields[3].value, "**1240 Ex (2.15 Div)**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
+  assert.equal(fields[4].value, "**500 Ex (1 Div)**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
+  assert.equal(fields[5].value, "**800 Div**\n24h 🟢 +2 Div\n7d 🟢 +1 Div");
+
+  setCore("annul", 500, 1 - Number.EPSILON);
+  const epsilonFields = buildDailyReport(data, now, options)[0].embeds[0].fields;
+  assert.equal(epsilonFields[4].value, "**500 Ex (1 Div)**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
+});

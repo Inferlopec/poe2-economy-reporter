@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `calibration-report [--days <N>]` read-only CLI diagnostic output (JSON) with actual confirmed-alert outcomes (`alert_outcomes`, SQLite schema v8), 6h vs 24h blind-spot threshold simulations, Daily near-miss metrics, Boss Fragment shortlist stability, and source collection health.
+- Display the observation-time Divine equivalent in parentheses next to Exalted quotes (`<Ex> Ex (<Div> Div)`) for `Chaos Orb`, `Perfect Chaos Orb`, `Perfect Exalted Orb`, and `Orb of Annulment` whenever their valid Divine value is at least `1 Div`, while keeping Exalted as the canonical unit for changes, charts, Chase baselines, and alerts.
 - Keep Daily, Market, and Chase prices fresh after valid unchanged provider checks. Show 0% for equal prices when historical evidence supports the comparison. Preserve chart gaps, reuse existing SQLite snapshots, and require independent observations to confirm Alerts.
 - Remove the legacy `preview --demo` CLI command (and `npm run preview`).
 - Change `market-status` `fluxerAttachmentReclamation` from a string (`"unverified"`) to an object (`{ chaseChartLayout: "ordinary_attachment", runtimeVerification: "not_checked_at_runtime" }`); scripts that parse this field may need updating.

@@ -75,6 +75,14 @@ docker compose exec reporter node dist/cli.js market-status
 
 Startup initializes SQLite. The first valid league discovery selects the current trade league. Daily runs at 09:00 `Europe/Riga`. The health check verifies database access. Use `market-status` and the service logs to check Fluxer connectivity, source freshness, league selection, delivery, cleanup, and disk usage.
 
+To collect a compact read-only JSON summary for post-deployment threshold calibration (without copying the full SQLite database or exposing raw history):
+
+```sh
+docker compose exec reporter node dist/cli.js calibration-report > calibration.json
+# Optional trailing window in days (1–365):
+docker compose exec reporter node dist/cli.js calibration-report --days 14 > calibration-14d.json
+```
+
 Confirm that Market has one pinned welcome message. From a human Fluxer account, send an ordinary message followed by `!poe help` in the Market channel. Confirm that the bot replies once, removes the completed command, and leaves the ordinary message in place. If Chase is configured, confirm that its channel has one pinned watchlist index.
 
 ## poe.ninja collection and provider recovery

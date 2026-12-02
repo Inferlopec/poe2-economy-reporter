@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { AlertStore, alertSchema } from "../dist/alerts/store.js";
+import { AlertStore, alertOutcomesSchema, alertSchema } from "../dist/alerts/store.js";
 import { deliverySchema, DeliveryJournal } from "../dist/fluxer/journal.js";
 
 const target = {instance: "https://fluxer.example/api", bot: "100", guild: "101", channel: "102"};
@@ -236,5 +236,33 @@ test("expired unattempted reservations and stale generations are safely pruned",
     assert.equal(store.available(1, 62_000, [{...signal(), cooldownMs: 1000}]).length, 1);
     db.prepare("UPDATE current_league SET generation = 2").run();
     assert.deepEqual(store.available(1, 63_000, [{...signal(), cooldownMs: 1000}]), []);
+  } finally { db.close(); }
+});
+
+test("alert_outcomes records, updates idempotently on conflict, queries windows, and resets on rollover", () => {
+  const {db, store} = open(":memory:", false);
+  db.exec(`CREATE TABLE current_league (singleton INTEGER PRIMARY KEY, id TEXT NOT NULL, generation INTEGER NOT NULL);
+    INSERT INTO current_league VALUES (1, 'league', 1); ${deliverySchema} ${alertSchema} ${alertOutcomesSchema}`);
+  try {
+    const entry = {
+      type: "currency_rate" as const, marketGroup: "core_currency", signalKey: "currency/divine",
+      itemName: "Divine Orb", variant: null, direction: 1 as const, quote: "exalted" as const,
+      prevPrice: 400, currPrice: 500, percent: 25, absolute: 100,
+      activityKind: null, activityValue: null, outcome: "unknown" as const,
+    };
+    store.recordOutcomes(1, 10, day, "established", 1000, [entry]);
+    store.recordOutcomes(1, 10, day, "established", 2000, [{...entry, outcome: "sent"}]);
+    store.recordOutcomes(2, 11, day, "established", 3000, [{...entry, outcome: "sent"}]);
+    const rows = store.outcomes(1, 10, 12);
+    assert.equal(rows?.length, 1);
+    assert.equal(rows?.[0]?.outcome, "sent");
+    assert.equal(rows?.[0]?.recordedAt, 2000);
+    assert.deepEqual(store.outcomes(1, 11, 12), []);
+
+    db.prepare("UPDATE current_league SET generation = 2").run();
+    db.exec("BEGIN IMMEDIATE");
+    store.reset();
+    db.exec("COMMIT");
+    assert.deepEqual(store.outcomes(1, 0, 100), []);
   } finally { db.close(); }
 });

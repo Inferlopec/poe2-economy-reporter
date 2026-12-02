@@ -1,7 +1,8 @@
 import { marketDataLink } from "../market-data/attribution.js";
 import { validateMessage, withMarker } from "../fluxer/message.js";
 import type { Message, RichEmbed } from "../fluxer/message.js";
-import { display, formatTime } from "../market-analytics/display.js";
+import { display, formatCoreRate, formatTime } from "../market-analytics/display.js";
+import type { PricePoint } from "../market-analytics/prices.js";
 import { amount, changeLabel, label } from "../market-commands/item-card.js";
 import { itemLabel } from "../market-commands/search.js";
 import type { CurrentLeague, MarketGroup } from "../market-data/model.js";
@@ -37,13 +38,16 @@ function priceAlert(signal: AlertSignal, league: CurrentLeague, options: FormatO
   const date = (at: number) => formatTime(at, options.timezone);
   const observed = current.timeBasis === "source" ? "Observed"
     : current.timeBasis === "cache_age" ? "Estimated observation" : "First retrieved";
+  const formatPrice = (point: PricePoint) => signal.group === "core_currency"
+    ? formatCoreRate(signal.item.sourceId, point.quote, point.price, point.divine)
+    : amount(point.price, point.quote);
   return {
     title: label(itemLabel(signal.item), 115),
     color: options.colors[direction > 0 ? "rise" : "fall"],
     description: `${type} · ${categories[signal.group]} · ${label(league.name, 65)}`,
     fields: [
-      {name: "Previous", value: amount(reference.price, quote), inline: true},
-      {name: "Current", value: amount(current.price, quote), inline: true},
+      {name: "Previous", value: formatPrice(reference), inline: true},
+      {name: "Current", value: formatPrice(current), inline: true},
       {name: "6h change", value: delta, inline: true},
       {name: "Activity", value: activityLabel, inline: true},
       {name: "Confirmation", value: `Two independent qualifying snapshots · ${reason}`},

@@ -1,5 +1,5 @@
 import { marketDataLink } from "../market-data/attribution.js";
-import { display, formatTime } from "../market-analytics/display.js";
+import { display, formatCoreRate, formatTime } from "../market-analytics/display.js";
 import type { DailyAnalysis } from "../market-analytics/service.js";
 import type { MovementGroup } from "../market-analytics/config.js";
 import type { BossFragment, Movement } from "../market-analytics/ranking.js";
@@ -143,7 +143,9 @@ function currencyEmbed(data: DailyAnalysis, options: DailyReportOptions): RichEm
     const rate = data.coreRates.find(({ id }) => id === currency.id);
     const quoteName = currency.quote === "exalted" ? "Ex" : "Div";
     const fresh = rate?.status === "fresh" && rate.rate !== null;
-    const current = fresh ? `${display(rate.rate, 3)} ${quoteName}` : "N/A";
+    const current = fresh
+      ? formatCoreRate(currency.id, currency.quote, rate.rate, rate.current?.divine, 3)
+      : "N/A";
     const day = changeLabel(fresh ? rate.change24h?.absolute : null, 3, ` ${quoteName}`);
     const week = changeLabel(fresh ? rate.change7d?.absolute : null, 3, ` ${quoteName}`);
     return { name: currency.name, value: `**${current}**\n24h ${day}\n7d ${week}`, inline: true };

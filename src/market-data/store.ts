@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { StatementSync } from "node:sqlite";
-import { alertSchema, AlertStore } from "../alerts/store.js";
+import { alertOutcomesSchema, alertSchema, AlertStore } from "../alerts/store.js";
 import { chaseSchema, ChaseStore } from "../chase/store.js";
 import { dailySchema, DailyStore } from "../daily/store.js";
 import { commandCleanupSchema, CommandCleanupStore } from "../fluxer/command-cleanup.js";
@@ -18,7 +18,7 @@ import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
-const schemaVersion = 7;
+const schemaVersion = 8;
 const busyTimeoutMs = 5_000;
 const schema = `
   CREATE TABLE current_league (
@@ -146,6 +146,28 @@ const observationFields = `
   CASE c.family WHEN 'stash' THEN 'count' ELSE s.priceUnit END AS activityUnit
 `;
 
+export interface CalibrationSample {
+  id: number;
+  endpoint: string;
+  family: MarketItem["family"];
+  hour: number;
+  fetchedAt: number;
+  httpDate: number | null;
+  cacheAgeSeconds: number | null;
+  etag: string | null;
+  fingerprint: string;
+  priceUnit: string | null;
+  rates: ReadonlyMap<string, number>;
+}
+
+export interface CalibrationObservationRow {
+  item: MarketItem;
+  hour: number;
+  sampleId: number;
+  price: number | null;
+  activity: number | null;
+}
+
 export interface StoredObservation {
   leagueId: string;
   leagueGeneration: number;
@@ -207,7 +229,8 @@ export class MarketStore implements ProviderRequestJournal {
             const current = this.currentLeague();
             new DeliveryJournal(this.db, retention).migrateRetention(current?.generation, current?.selectedAt);
           }
-          this.db.exec(providerSchema);
+          if (installed < 7) this.db.exec(providerSchema);
+          if (installed < 8) this.db.exec(alertOutcomesSchema);
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
       }
@@ -514,6 +537,63 @@ export class MarketStore implements ProviderRequestJournal {
       SELECT quote, unitsPerPrimary FROM sample_rates WHERE sampleId = ? AND ${currentGeneration}
     `).all(sampleId, league.generation, league.id) as { quote: string; unitsPerPrimary: number }[];
     return new Map(rows.map(({ quote, unitsPerPrimary }) => [quote, unitsPerPrimary]));
+  }
+
+  calibrationSamples(league: CurrentLeague, toHour: number): Map<number, CalibrationSample> {
+    const sampleRows = this.db.prepare(`
+      SELECT id, endpoint, family, hour, fetchedAt, httpDate, cacheAgeSeconds, etag, fingerprint, priceUnit
+      FROM samples WHERE hour <= ? AND ${currentGeneration}
+      ORDER BY id
+    `).all(toHour, league.generation, league.id) as unknown as Omit<CalibrationSample, "rates">[];
+    const rateRows = this.db.prepare(`
+      SELECT r.sampleId, r.quote, r.unitsPerPrimary
+      FROM sample_rates r JOIN samples s ON s.id = r.sampleId
+      WHERE s.hour <= ? AND ${currentGeneration}
+    `).all(toHour, league.generation, league.id) as {
+      sampleId: number; quote: string; unitsPerPrimary: number;
+    }[];
+    const ratesBySample = new Map<number, Map<string, number>>();
+    for (const { sampleId, quote, unitsPerPrimary } of rateRows) {
+      let map = ratesBySample.get(sampleId);
+      if (!map) { map = new Map(); ratesBySample.set(sampleId, map); }
+      map.set(quote, unitsPerPrimary);
+    }
+    return new Map(sampleRows.map((row) => [
+      row.id,
+      { ...row, rates: ratesBySample.get(row.id) ?? new Map<string, number>() },
+    ]));
+  }
+
+  calibrationPolls(league: CurrentLeague, fromHour: number, toHour: number): SourceHealth[] {
+    return this.db.prepare(`
+      SELECT endpoint, family, hour, checkedAt, lastSuccessAt, lastChangedAt, status, fingerprint,
+        etag, httpDate, cacheAgeSeconds, nextRequestAt, error
+      FROM polls
+      WHERE family IN ('exchange', 'stash') AND hour BETWEEN ? AND ? AND ${currentGeneration}
+      ORDER BY endpoint, family, hour
+    `).all(fromHour, toHour, league.generation, league.id) as unknown as SourceHealth[];
+  }
+
+  *calibrationGroupedObservations(
+    league: CurrentLeague, fromHour: number, toHour: number,
+    extraSampleIds: readonly number[] = [], group?: MarketItem["group"],
+  ): IterableIterator<CalibrationObservationRow> {
+    const extraClause = extraSampleIds.length
+      ? ` OR o.sampleId IN (${extraSampleIds.map(() => "?").join(",")})`
+      : "";
+    const rows = this.db.prepare(`
+      SELECT ${catalogFields}, o.hour, o.sampleId, o.price, o.activity
+      FROM catalog c JOIN observations o ON o.itemId = c.id
+      WHERE ${group ? "c.marketGroup = ?" : "c.marketGroup IS NOT NULL"}
+        AND (o.hour BETWEEN ? AND ?${extraClause}) AND ${currentGeneration}
+      ORDER BY c.id, o.hour
+    `).iterate(
+      ...(group ? [group] : []),
+      fromHour, toHour, ...extraSampleIds, league.generation, league.id,
+    ) as IterableIterator<CatalogRow & { hour: number; sampleId: number; price: number | null; activity: number | null }>;
+    for (const { hour, sampleId, price, activity, ...itemRow } of rows) {
+      yield { item: readItem(itemRow), hour, sampleId, price, activity };
+    }
   }
 
   coreRates(league: CurrentLeague, hour: number) {

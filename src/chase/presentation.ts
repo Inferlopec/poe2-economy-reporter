@@ -1,7 +1,7 @@
 import { marketDataLink } from "../market-data/attribution.js";
 import { messageLimits } from "../fluxer/message.js";
 import type { Message, RichEmbed } from "../fluxer/message.js";
-import { display, formatTime } from "../market-analytics/display.js";
+import { display, formatCoreRate, formatTime } from "../market-analytics/display.js";
 import type { PriceHistory } from "../market-analytics/prices.js";
 import type { ItemAnalysis, PriceStatus } from "../market-analytics/service.js";
 import type { CurrentLeague } from "../market-data/model.js";
@@ -71,8 +71,9 @@ export function buildChaseIndex(
   const rows = items.map(({ analysis: item, link }) => {
     const state = item.status === "fresh" ? "" : ` · ${trackingStatus[item.status]}`;
     const price = item.lastKnown?.[item.quote] ?? null;
-    const priceText = price === null && item.item.group !== "core_currency"
-      ? amount(item.lastKnown?.exalted, "exalted") : amount(price, item.quote);
+    const priceText = item.item.group === "core_currency"
+      ? formatCoreRate(item.item.sourceId, item.quote, price, item.lastKnown?.divine)
+      : price === null ? amount(item.lastKnown?.exalted, "exalted") : amount(price, item.quote);
     return {
       item: item.item,
       link,

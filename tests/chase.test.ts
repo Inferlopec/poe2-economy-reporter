@@ -499,3 +499,28 @@ test("chase remove rejects an untracked exact Currency sourceId without removing
   assert.match(ctx.run("!poe chase remove perfect chaos").content, /Stopped tracking.*Perfect Chaos Orb/);
   assert.equal(ctx.store.chase.list().length, 0);
 });
+
+test("Chase card and pinned index show Div equivalent for Exalted core currencies >= 1 Div while keeping Ex baselines", async t => {
+  const ctx = setup(t);
+  ctx.at(start + HOUR);
+  sample(ctx.store, ctx.league, "Currency", "exchange", ctx.now(), [
+    {id: "divine", name: "Divine Orb", price: 1, activity: 8000},
+    {id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 2.5, activity: 900},
+  ]);
+  assert.match(ctx.run("!poe chase add Perfect Exalted Orb").content, /Now tracking.*Perfect Exalted Orb/);
+  await ctx.refresh();
+
+  ctx.at(start + 2 * HOUR);
+  sample(ctx.store, ctx.league, "Currency", "exchange", ctx.now(), [
+    {id: "divine", name: "Divine Orb", price: 1, activity: 8000},
+    {id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 3, activity: 950},
+  ]);
+  await ctx.refresh();
+
+  const card = ctx.card("Perfect Exalted Orb");
+  assert.equal(field(card, "Price"), "1200 Ex (3 Div)");
+  assert.equal(field(card, "Price when added"), "1000 Ex");
+  assert.equal(field(card, "Since added"), "+200 Ex · +20%");
+  assert.match(ctx.index().embeds[0].description, /1200 Ex \(3 Div\)/);
+  assert.match(ctx.run("!poe chase list").embeds[0].description, /1200 Ex \(3 Div\)/);
+});

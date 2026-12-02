@@ -95,12 +95,12 @@ test("schema v3 is read-only compatible and upgrades transactionally with Chase"
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 7);
+      assert.equal(store.status().schemaVersion, 8);
       assert.equal(store.delivery.get(destination.instance, destination.bot, "help/1/1")?.state, "pending");
       assert.deepEqual(store.chase.list(), []);
     } finally { store.close(); }
     const db = new DatabaseSync(path, { readOnly: true });
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 7);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 8);
     assert.ok(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'chase_projections'").get());
     db.close();
   } finally { await rm(dir, { recursive: true, force: true }); }

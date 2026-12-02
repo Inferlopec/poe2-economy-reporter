@@ -1,7 +1,7 @@
 import { marketDataLink } from "../market-data/attribution.js";
 import type { ChaseService } from "../chase/service.js";
 import type { Message } from "../fluxer/message.js";
-import { formatTime } from "../market-analytics/display.js";
+import { formatCoreRate, formatTime } from "../market-analytics/display.js";
 import type { HistoryPeriod, MarketAnalytics } from "../market-analytics/service.js";
 import type { CurrentLeague } from "../market-data/model.js";
 import { categoryHelp, marketCategory } from "./categories.js";
@@ -126,7 +126,7 @@ export class MarketCommands {
       color: this.options.colors.core_currency,
       fields: rates.map(rate => ({
         name: rate.name,
-        value: [`**${amount(rate.rate, rate.quote)}**${rate.status === "fresh" ? "" : ` · 🟡 ${statusLabel[rate.status]}`}`,
+        value: [`**${formatCoreRate(rate.id, rate.quote, rate.rate, rate.current?.divine)}**${rate.status === "fresh" ? "" : ` · 🟡 ${statusLabel[rate.status]}`}`,
           `6h ${changeLabel(rate.change6h)} · 24h ${changeLabel(rate.change24h)} · 7d ${changeLabel(rate.change7d)}`,
           rate.current && (rate.current.validatedAt === undefined ? formatTime(rate.current.at, this.options.timezone)
             : `Confirmed unchanged ${formatTime(rate.current.validatedAt, this.options.timezone)}`)].filter(Boolean).join("\n"),

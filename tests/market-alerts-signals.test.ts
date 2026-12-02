@@ -7,6 +7,7 @@ import { HOUR } from "../dist/shared.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { publicationGroup } from "../dist/market-data/taxonomy.js";
 import { MarketAnalytics } from "../dist/market-analytics/service.js";
+import { buildPriceAlertMessage } from "../dist/alerts/presentation.js";
 import { evaluatePriceSignals, rankPriceSignals } from "../dist/alerts/signals.js";
 import { MarketStore } from "../dist/market-data/store.js";
 
@@ -149,4 +150,39 @@ test("partial source failures and stale cached acquisitions do not confirm; rank
   save(store, league, currency, at(1), [["divine", 150, null, "core_currency"]], {primary: "exalted"});
   const healthy = evaluatePriceSignals(analytics.alertSnapshot(at(1)), config, hour(at(1)));
   assert.deepEqual(healthy.map(({type}) => type), ["currency_rate"]);
+});
+
+test("core-currency alerts display observation-time Div equivalents at >= 1 Div while keeping 6h change in Ex", async t => {
+  const config = marketConfig();
+  const { store, league, analytics } = await setup(t, config);
+  save(store, league, currency, at(-6), [
+    ["divine", 400, null, "core_currency"],
+    ["perfect-exalted-orb", 400, null, "core_currency"],
+    ["perfect-chaos-orb", 300, null, "core_currency"],
+  ], { primary: "exalted", rates: { divine: 1 / 400, exalted: 1 } });
+  save(store, league, currency, now, [
+    ["divine", 500, null, "core_currency"],
+    ["perfect-exalted-orb", 600, null, "core_currency"],
+    ["perfect-chaos-orb", 450, null, "core_currency"],
+  ], { primary: "exalted", rates: { divine: 1 / 300, exalted: 1 } });
+
+  const signals = evaluatePriceSignals(analytics.alertSnapshot(now), config, hour(now));
+  const { message } = buildPriceAlertMessage(signals, league, { timezone: config.daily.timezone, colors: config.alerts.colors });
+  assert.equal(message.embeds.length, 3);
+  const byTitle = new Map(message.embeds.map(embed => [embed.title.replace(/\\/g, ""), embed]));
+  const fields = (title: string) => new Map(byTitle.get(title)!.fields.map(field => [field.name, field.value]));
+
+  const perfectEx = fields("perfect-exalted-orb");
+  assert.equal(perfectEx.get("Previous"), "400 Ex (1 Div)");
+  assert.equal(perfectEx.get("Current"), "600 Ex (2 Div)");
+  assert.equal(perfectEx.get("6h change"), "↑ +50% · +200 Ex");
+
+  const perfectChaos = fields("perfect-chaos-orb");
+  assert.equal(perfectChaos.get("Previous"), "300 Ex");
+  assert.equal(perfectChaos.get("Current"), "450 Ex (1.5 Div)");
+  assert.equal(perfectChaos.get("6h change"), "↑ +50% · +150 Ex");
+
+  const divine = fields("divine");
+  assert.equal(divine.get("Previous"), "400 Ex");
+  assert.equal(divine.get("Current"), "500 Ex");
 });

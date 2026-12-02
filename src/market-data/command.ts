@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { AlertRunner } from "../alerts/runner.js";
+import { buildCalibrationReport } from "../calibration/report.js";
 import { ChaseService } from "../chase/service.js";
 import { runFluxer } from "../fluxer/bot.js";
 import { alertsChannel, chaseChannel, dailyChannel, fluxerConfig, object } from "../fluxer/config.js";
@@ -29,15 +30,44 @@ async function fileSize(path: string) {
   }
 }
 
+const commandUsage = "Usage: start | collect [--once] | market-status [--health | --clear-provider-block] | calibration-report [--days <N>]";
+
+function parseCalibrationDays(args: string[]): number | undefined {
+  if (!args.length) return undefined;
+  let raw: string | undefined;
+  if (args.length === 1 && args[0]!.startsWith("--days=")) raw = args[0]!.slice("--days=".length);
+  else if (args.length === 2 && args[0] === "--days") raw = args[1]!;
+  else throw Error(commandUsage);
+  if (!/^\d+$/.test(raw)) throw Error("calibration-report --days must be an integer from 1 to 365");
+  const days = Number(raw);
+  if (!Number.isSafeInteger(days) || days < 1 || days > 365)
+    throw Error("calibration-report --days must be an integer from 1 to 365");
+  return days;
+}
+
 export async function marketCommand(
   command: string, args: string[], output: (text: string) => void,
 ): Promise<void> {
+  const dir = process.env.DATA_DIR || join("data", "market");
+  const path = join(dir, databaseName);
+  if (command === "calibration-report") {
+    const days = parseCalibrationDays(args);
+    const store = new MarketStore(path, true);
+    try {
+      const config = await loadMarketConfig();
+      const [databaseBytes, walBytes] = await Promise.all([fileSize(path), fileSize(path + "-wal")]);
+      output(JSON.stringify(buildCalibrationReport(store, config, Date.now(), {
+        ...(days === undefined ? {} : { days }), databaseBytes, walBytes,
+      }), null, 2));
+      return;
+    } finally {
+      store.close();
+    }
+  }
   const flags = command === "collect" ? ["--once"]
     : command === "market-status" ? ["--health", "--clear-provider-block"] : [];
   if (args.length > 1 || (args.length === 1 && !flags.includes(args[0]!)))
-    throw Error("Usage: start | collect [--once] | market-status [--health | --clear-provider-block]");
-  const dir = process.env.DATA_DIR || join("data", "market");
-  const path = join(dir, databaseName);
+    throw Error(commandUsage);
   if (args[0] === "--clear-provider-block") {
     const release = await lock(dir, 5 * 60_000);
     try {

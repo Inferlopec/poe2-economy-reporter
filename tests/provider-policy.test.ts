@@ -165,7 +165,7 @@ test("missing or malformed Retry-After uses 300 seconds; 403 requires recovery a
   const initial = new MarketStore(path);
   initial.close();
   const old = new DatabaseSync(path);
-  old.exec("DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 6");
+  old.exec("DROP TABLE alert_outcomes; DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 6");
   old.close();
   const legacyView = new MarketStore(path, true);
   assert.equal(legacyView.providerRequests(start), null);
@@ -197,7 +197,7 @@ test("missing or malformed Retry-After uses 300 seconds; 403 requires recovery a
     await harness.pause(300_000);
   }
   assert.equal(await collector.collect(marketHour(start), signal), "paused");
-  assert.equal(store.status().schemaVersion, 7);
+  assert.equal(store.status().schemaVersion, 8);
   store.close();
 
   store = new MarketStore(path);

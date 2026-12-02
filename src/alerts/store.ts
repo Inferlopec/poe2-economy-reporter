@@ -1,6 +1,33 @@
 import type { DatabaseSync } from "node:sqlite";
 
 export type AlertType = "currency_rate" | "item_price" | "mechanic_activity";
+export type AlertOutcomeKind =
+  | "sent" | "cooldown" | "quota" | "message_limit" | "expired" | "unknown" | "send_failed" | "unavailable";
+
+export interface AlertOutcomeInput {
+  type: AlertType;
+  marketGroup: string;
+  signalKey: string;
+  itemName: string;
+  variant: string | null;
+  direction: -1 | 1;
+  quote: "divine" | "exalted";
+  prevPrice: number;
+  currPrice: number;
+  percent: number;
+  absolute: number;
+  activityKind: "turnover" | "listings" | null;
+  activityValue: number | null;
+  outcome: AlertOutcomeKind;
+}
+
+export interface AlertOutcomeRow extends AlertOutcomeInput {
+  generation: number;
+  hour: number;
+  day: string;
+  phase: string;
+  recordedAt: number;
+}
 
 export interface AlertTarget {
   instance: string;
@@ -68,6 +95,34 @@ export const alertSchema = `
   CREATE INDEX alert_locks_by_reservation ON alert_signal_locks(reservationKey);
 `;
 
+export const alertOutcomesSchema = `
+  CREATE TABLE alert_outcomes (
+    generation INTEGER NOT NULL,
+    hour INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('currency_rate', 'item_price', 'mechanic_activity')),
+    marketGroup TEXT NOT NULL,
+    signalKey TEXT NOT NULL,
+    itemName TEXT NOT NULL,
+    variant TEXT,
+    direction INTEGER NOT NULL CHECK (direction IN (-1, 1)),
+    quote TEXT NOT NULL CHECK (quote IN ('divine', 'exalted')),
+    prevPrice REAL NOT NULL CHECK (prevPrice > 0),
+    currPrice REAL NOT NULL CHECK (currPrice > 0),
+    percent REAL NOT NULL,
+    absolute REAL NOT NULL,
+    activityKind TEXT CHECK (activityKind IN ('turnover', 'listings')),
+    activityValue REAL CHECK (activityValue >= 0),
+    outcome TEXT NOT NULL CHECK (outcome IN (
+      'sent', 'cooldown', 'quota', 'message_limit', 'expired', 'unknown', 'send_failed', 'unavailable'
+    )),
+    recordedAt INTEGER NOT NULL,
+    PRIMARY KEY (generation, hour, signalKey)
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX alert_outcomes_by_hour ON alert_outcomes(generation, hour);
+`;
+
 export interface AlertReservationInput {
   generation: number;
   hour: number;
@@ -98,6 +153,9 @@ interface LockRow {
 
 const validInt = (value: number) => Number.isSafeInteger(value);
 const maxSignalsPerMessage = 10;
+const validOutcomes = new Set<AlertOutcomeKind>([
+  "sent", "cooldown", "quota", "message_limit", "expired", "unknown", "send_failed", "unavailable",
+]);
 
 /** Durable confirmation, quota and cooldown state backed by the Fluxer delivery journal. */
 export class AlertStore {
@@ -270,6 +328,67 @@ export class AlertStore {
     }
     this.db.exec(`DELETE FROM alert_ticks; DELETE FROM alert_confirmations; DELETE FROM alert_confirmed;
       DELETE FROM alert_signal_locks;`);
+    if (this.hasOutcomesTable()) this.db.exec("DELETE FROM alert_outcomes;");
+  }
+
+  private hasOutcomesTable(): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'alert_outcomes'").get());
+  }
+
+  recordOutcomes(
+    generation: number, hour: number, day: string, phase: string, recordedAt: number,
+    entries: readonly AlertOutcomeInput[],
+  ): void {
+    if (!validInt(generation) || generation < 0 || !validInt(hour) || hour < 0 ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(day) || !phase.trim() || !validInt(recordedAt) || recordedAt < 0)
+      throw Error("Invalid alert outcome context");
+    for (const entry of entries) {
+      if (!["currency_rate", "item_price", "mechanic_activity"].includes(entry.type) ||
+          !entry.marketGroup.trim() || !entry.signalKey.trim() || !entry.itemName.trim() ||
+          (entry.direction !== -1 && entry.direction !== 1) ||
+          (entry.quote !== "divine" && entry.quote !== "exalted") ||
+          !Number.isFinite(entry.prevPrice) || entry.prevPrice <= 0 ||
+          !Number.isFinite(entry.currPrice) || entry.currPrice <= 0 ||
+          !Number.isFinite(entry.percent) || !Number.isFinite(entry.absolute) ||
+          !validOutcomes.has(entry.outcome) ||
+          (entry.activityKind !== null && entry.activityKind !== "turnover" && entry.activityKind !== "listings") ||
+          (entry.activityValue !== null && (!Number.isFinite(entry.activityValue) || entry.activityValue < 0)))
+        throw Error("Invalid alert outcome entry");
+    }
+    if (!entries.length || !this.hasOutcomesTable()) return;
+    this.transaction(() => {
+      const current = this.db.prepare("SELECT generation FROM current_league WHERE singleton = 1")
+        .get() as {generation: number} | undefined;
+      if (current?.generation !== generation) return;
+      const upsert = this.db.prepare(`
+        INSERT INTO alert_outcomes (
+          generation, hour, day, phase, type, marketGroup, signalKey, itemName, variant,
+          direction, quote, prevPrice, currPrice, percent, absolute, activityKind, activityValue,
+          outcome, recordedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(generation, hour, signalKey) DO UPDATE SET
+          outcome = excluded.outcome, recordedAt = excluded.recordedAt
+      `);
+      for (const entry of entries) {
+        upsert.run(generation, hour, day, phase, entry.type, entry.marketGroup, entry.signalKey,
+          entry.itemName, entry.variant, entry.direction, entry.quote, entry.prevPrice, entry.currPrice,
+          entry.percent, entry.absolute, entry.activityKind, entry.activityValue, entry.outcome, recordedAt);
+      }
+    });
+  }
+
+  outcomes(generation: number, fromHour: number, toHour: number): AlertOutcomeRow[] | null {
+    if (!validInt(generation) || generation < 0 || !validInt(fromHour) || !validInt(toHour))
+      throw Error("Invalid alert outcome query");
+    if (!this.hasOutcomesTable()) return null;
+    return this.db.prepare(`
+      SELECT generation, hour, day, phase, type, marketGroup, signalKey, itemName, variant,
+        direction, quote, prevPrice, currPrice, percent, absolute, activityKind, activityValue,
+        outcome, recordedAt
+      FROM alert_outcomes
+      WHERE generation = ? AND hour BETWEEN ? AND ?
+      ORDER BY hour, signalKey
+    `).all(generation, fromHour, toHour) as unknown as AlertOutcomeRow[];
   }
 
   status(): {generation: number | null; latestHour: number | null; pending: number; unknown: number;

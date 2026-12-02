@@ -333,7 +333,7 @@ test("RC2 polls support unchanged comparisons, keep gaps, and share stored snaps
   store.close();
   store = new MarketStore(path);
   client = provider();
-  assert.equal(store.status().schemaVersion, 7);
+  assert.equal(store.status().schemaVersion, 8);
   const fresh = read().item(item.key, checkedAt);
   for (const hours of [6, 24, 168]) {
     const comparison = fresh[hours === 168 ? "change7d" : `change${hours}h`];
@@ -536,14 +536,14 @@ test("v5 upgrades with durable expiry for old messages and preserves current-lea
   const previous = new DatabaseSync(path);
   try {
     removeLifecycleTables(previous);
-    previous.exec("DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 5");
+    previous.exec("DROP TABLE alert_outcomes; DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 5");
   } finally { previous.close(); }
   store = new MarketStore(path, true);
   try { assert.equal(store.status().retention, null); }
   finally { store.close(); }
   store = new MarketStore(path, false, config.retention);
   try {
-    assert.equal(store.status().schemaVersion, 7);
+    assert.equal(store.status().schemaVersion, 8);
     const rows = keys.map(key => store.delivery.get(instance, bot, key));
     assert.deepEqual(rows.map(row => row.rolloverRequested), [1, 1, 0, 0, 0, 0]);
     assert.deepEqual(rows.map(row => row.expiresAt), [

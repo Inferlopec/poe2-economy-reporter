@@ -274,7 +274,7 @@ test("schema v4 keeps selected league, Chase and delivery ownership when upgrade
     store.close();
     const previous = new DatabaseSync(path);
     removeAlertTables(previous);
-    previous.exec("DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 4");
+    previous.exec("DROP TABLE IF EXISTS alert_outcomes; DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 4");
     previous.close();
 
     store = new MarketStore(path, true);
@@ -282,7 +282,7 @@ test("schema v4 keeps selected league, Chase and delivery ownership when upgrade
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 7);
+      assert.equal(store.status().schemaVersion, 8);
       assert.deepEqual(store.currentLeague(), league);
       assert.deepEqual(store.chase.list().map(entry => ({...entry})), [tracked.entry]);
       assert.equal(store.delivery.get(target.instance, bot, "chase/card/old")?.state, "pending");
@@ -323,4 +323,100 @@ test("a known 429 followed by rollover during retry releases the old attempt and
   const rejected = logs.find(log => log.key && log.status === "pending");
   assert.ok(rejected);
   assert.notEqual(store.delivery.get(target.instance, bot, rejected.key)?.state, "unknown");
+});
+
+test("AlertRunner persists confirmed alert outcomes for sent, unknown, cooldown, quota, message_limit, expired, and send_failed", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const base = Date.UTC(2026, 11, 1, 10, 5);
+  let clock = base;
+  let mode: "ok" | "unknown" = "ok";
+  const league = discover(store, "Trade", base - 240 * HOUR);
+  const config = marketConfig({ alerts: { daily_budgets: { currency_rate: 1, item_price: 1 } } });
+  const rest = new FluxerRest(target.instance, "test-secret", {
+    now: () => clock,
+    fetch: async (_url, init) => {
+      if (init.method === "GET") return Response.json([]);
+      const body = JSON.parse(init.body);
+      if (mode === "unknown") throw Error("network drop");
+      return Response.json(remote("2001", clock, body));
+    },
+  });
+  const runner = new AlertRunner(store, new MarketAnalytics(store, config), config, target,
+    async () => new OwnedMessages(store.delivery, rest, bot, target.guild, target.channel, null, () => clock),
+    () => {}, undefined, () => clock);
+
+  const names = Array.from({ length: 12 }, (_, i) => `Rune ${String(i + 1).padStart(2, "0")}`);
+  for (const offset of [-7, -6, -5]) {
+    save(store, league, runes, base + offset * HOUR, names.map(name => [name, 1]));
+    save(store, league, currency, base + offset * HOUR, [["divine", 100, null]]);
+  }
+
+  // Hour 0 + Hour 1: 12 runes confirm -> 10 sent, 2 message_limit. Divine confirms -> unknown.
+  for (const offset of [0, 1]) {
+    clock = base + offset * HOUR;
+    mode = offset === 1 ? "unknown" : "ok";
+    save(store, league, runes, clock, names.map((name, i) => [name, i + 3]));
+    save(store, league, currency, clock, [["divine", 150, null]]);
+    await runner.evaluate(marketHour(clock), signal);
+  }
+  const hour1Rows = store.alerts.outcomes(league.generation, marketHour(base + HOUR), marketHour(base + HOUR)) ?? [];
+  assert.equal(hour1Rows.filter(r => r.outcome === "unknown").length, 11);
+  assert.equal(hour1Rows.filter(r => r.outcome === "message_limit").length, 2);
+
+  const nextDay = base + 24 * HOUR;
+  for (const offset of [-6, -5]) {
+    save(store, league, runes, nextDay + offset * HOUR, names.map(name => [name, 1]));
+  }
+  mode = "ok";
+  for (const offset of [0, 1]) {
+    clock = nextDay + offset * HOUR;
+    save(store, league, runes, clock, names.map((name, i) => [name, i + 4]));
+    await runner.evaluate(marketHour(clock), signal);
+  }
+  const sentHourRows = store.alerts.outcomes(league.generation, marketHour(nextDay + HOUR), marketHour(nextDay + HOUR)) ?? [];
+  assert.equal(sentHourRows.filter(r => r.outcome === "sent").length, 10);
+  assert.equal(sentHourRows.filter(r => r.outcome === "message_limit").length, 2);
+
+  // Hour 2 on next day: 10 sent runes are in cooldown; remaining 2 runes hit daily quota (limit = 1).
+  clock = nextDay + 2 * HOUR;
+  save(store, league, runes, clock, names.map((name, i) => [name, i + 6]));
+  await runner.evaluate(marketHour(clock), signal);
+  const quotaCooldownRows = store.alerts.outcomes(league.generation, marketHour(clock), marketHour(clock)) ?? [];
+  assert.equal(quotaCooldownRows.filter(r => r.outcome === "cooldown").length, 10);
+  assert.equal(quotaCooldownRows.filter(r => r.outcome === "quota").length, 2);
+
+  // Day 3: connect failure records send_failed.
+  const day3 = nextDay + 24 * HOUR;
+  for (const offset of [-6, -5]) save(store, league, currency, day3 + offset * HOUR, [["divine", 100, null]]);
+  save(store, league, currency, day3, [["divine", 150, null]]);
+  clock = day3;
+  await runner.evaluate(marketHour(day3), signal);
+  save(store, league, currency, day3 + HOUR, [["divine", 160, null]]);
+  const failRunner = new AlertRunner(store, new MarketAnalytics(store, config), config, target,
+    async () => { throw Error("connect down"); }, () => {}, undefined, () => day3 + HOUR);
+  await failRunner.evaluate(marketHour(day3 + HOUR), signal);
+  const failRows = store.alerts.outcomes(league.generation, marketHour(day3 + HOUR), marketHour(day3 + HOUR)) ?? [];
+  assert.equal(failRows.filter(r => r.outcome === "send_failed").length, 1);
+
+  // Day 4: observation older than maxAgeMs at evaluation time records expired.
+  const day4 = day3 + 24 * HOUR;
+  for (const offset of [-6, -5]) save(store, league, currency, day4 + offset * HOUR, [["divine", 100, null]]);
+  save(store, league, currency, day4, [["divine", 150, null]]);
+  clock = day4;
+  await runner.evaluate(marketHour(day4), signal);
+  const tightConfig = marketConfig({ market: { max_age_hours: 0.5 } });
+  const tightNow = day4 + HOUR;
+  save(store, league, currency, tightNow, [["divine", 160, null]]);
+  let tightClock = tightNow;
+  const tightRunner = new AlertRunner(store, new MarketAnalytics(store, tightConfig), tightConfig, target,
+    async () => new OwnedMessages(store.delivery, rest, bot, target.guild, target.channel, null, () => tightClock),
+    () => {}, undefined, () => {
+      const value = tightClock;
+      tightClock = tightNow + 40 * 60_000;
+      return value;
+    });
+  await tightRunner.evaluate(marketHour(tightNow), signal);
+  const expiredRows = store.alerts.outcomes(league.generation, marketHour(tightNow), marketHour(tightNow)) ?? [];
+  assert.equal(expiredRows.filter(r => r.outcome === "expired").length, 1);
 });

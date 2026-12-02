@@ -140,3 +140,39 @@ test("movers paginate large configured results without filling or dropping rows"
   assert.equal(second.description.split("\n").filter(line => /^\d+\./.test(line)).length, 6);
   assert.match(empty.description, /No eligible moves/);
 });
+
+test("rates, item card and disambiguation show Div equivalent for Exalted core currencies >= 1 Div", t => {
+  const { store, league, run } = setup(t);
+  const later = now + HOUR;
+  sample(store, league, "Currency", "exchange", later, [
+    { id: "divine", name: "Divine Orb", price: 1, activity: 8000 },
+    { id: "chaos", name: "Chaos Orb", price: 0.05, activity: 5000 },
+    { id: "perfect-chaos-orb", name: "Perfect Chaos Orb", price: 0.5, activity: 1200 },
+    { id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 2.5, activity: 900 },
+    { id: "annul", name: "Orb of Annulment", price: 1, activity: 1500 },
+    { id: "mirror", name: "Mirror of Kalandra", price: 800, activity: 10 },
+  ]);
+
+  const rates = run("!poe rates", { ...request, now: later })[0].embeds[0].fields;
+  assert.match(rates[0].value, /^\*\*400 Ex\*\*/);
+  assert.match(rates[1].value, /^\*\*20 Ex\*\*/);
+  assert.match(rates[2].value, /^\*\*200 Ex\*\*/);
+  assert.match(rates[3].value, /^\*\*1000 Ex \(2\.5 Div\)\*\*/);
+  assert.match(rates[4].value, /^\*\*400 Ex \(1 Div\)\*\*/);
+  assert.match(rates[5].value, /^\*\*800 Div\*\*/);
+
+  const [card] = run("!poe price Perfect Exalted Orb", { ...request, now: later });
+  assert.equal(card.embeds[0].fields[0].value, "1000 Ex (2.5 Div)");
+  assert.equal(card.embeds[0].fields[2].value, "1000 Ex / 1000 Ex");
+
+  const [matches] = run("!poe price Perfect", { ...request, now: later });
+  assert.match(matches.embeds[0].description, /Perfect Chaos Orb · Currency · 200 Ex\n/);
+  assert.match(matches.embeds[0].description, /Perfect Exalted Orb · Currency · 1000 Ex \(2\.5 Div\)/);
+
+  const noDivRate = later + HOUR;
+  sample(store, league, "Currency", "exchange", noDivRate, [
+    { id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 1000, activity: 900 },
+  ], "exalted", { exalted: 1 });
+  const missingDiv = run("!poe rates", { ...request, now: noDivRate })[0].embeds[0].fields;
+  assert.match(missingDiv[3].value, /^\*\*1000 Ex\*\*/);
+});

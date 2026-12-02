@@ -1,6 +1,6 @@
 import { VERSION } from "./version.js";
 
-const usage = "Usage: --version | start | check | collect [--once] | market-status [--health | --clear-provider-block]";
+const usage = "Usage: --version | start | check | collect [--once] | market-status [--health | --clear-provider-block] | calibration-report [--days <N>]";
 
 export async function main(
   args = process.argv.slice(2),
@@ -11,7 +11,7 @@ export async function main(
     output(`poe2-economy-reporter ${VERSION}`);
     return;
   }
-  if (command === "start" || command === "collect" || command === "market-status") {
+  if (command === "start" || command === "collect" || command === "market-status" || command === "calibration-report") {
     const { marketCommand } = await import("./market-data/command.js");
     await marketCommand(command, args.slice(1), output);
     return;

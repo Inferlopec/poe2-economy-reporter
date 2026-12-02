@@ -14,6 +14,7 @@ export type PricePoint = {
   timeBasis: TimeBasis | "revalidated";
   quote: PriceQuote;
   price: number;
+  divine?: number | null;
 };
 
 export interface ValuedObservation {
@@ -66,9 +67,15 @@ export function valueObservation(
 export function point(value: ValuedObservation | null, quote: PriceQuote): PricePoint | null {
   const price = value?.[quote];
   if (!value || !positive(price)) return null;
-  const { observation, at, timeBasis, validatedAt } = value;
-  return { observation, at: validatedAt ?? at,
-    timeBasis: validatedAt === undefined ? timeBasis : "revalidated", quote, price };
+  const { observation, at, timeBasis, validatedAt, divine } = value;
+  return {
+    observation,
+    at: validatedAt ?? at,
+    timeBasis: validatedAt === undefined ? timeBasis : "revalidated",
+    quote,
+    price,
+    ...(quote === "exalted" && divine !== null ? { divine } : {}),
+  };
 }
 
 function sameSeries(a: PricePoint, b: PricePoint): boolean {

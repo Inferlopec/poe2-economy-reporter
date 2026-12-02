@@ -2,7 +2,7 @@ import { marketDataLink } from "../market-data/attribution.js";
 import { categoryColors, safeText } from "../fluxer/message.js";
 import type { Message, RichEmbed } from "../fluxer/message.js";
 import type { AnalyticsConfig } from "../market-analytics/config.js";
-import { display, formatTime } from "../market-analytics/display.js";
+import { display, formatCoreRate, formatTime } from "../market-analytics/display.js";
 import type { PriceChange, PriceHistory, ValuedObservation } from "../market-analytics/prices.js";
 import { eligibility } from "../market-analytics/ranking.js";
 import type { HistoryPeriod, ItemAnalysis, PriceStatus } from "../market-analytics/service.js";
@@ -48,7 +48,7 @@ export function changeLabel(change: PriceChange | null): string {
 export function quotedPrice(analysis: ItemAnalysis, value: ValuedObservation | null): string {
   if (!value || (value.divine === null && value.exalted === null)) return "N/A";
   if (analysis.item.group === "core_currency" && value[analysis.quote] !== null)
-    return amount(value[analysis.quote], analysis.quote);
+    return formatCoreRate(analysis.item.sourceId, analysis.quote, value[analysis.quote], value.divine);
   return `${amount(value.divine, "divine")} / ${amount(value.exalted, "exalted")}`;
 }
 

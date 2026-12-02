@@ -12,7 +12,7 @@ import { HOUR } from "../shared.js";
 import { buildPriceAlertMessage } from "./presentation.js";
 import { evaluatePriceSignals, rankPriceSignals } from "./signals.js";
 import type { AlertSignal } from "./signals.js";
-import type { AlertTarget } from "./store.js";
+import type { AlertOutcomeInput, AlertOutcomeKind, AlertTarget } from "./store.js";
 
 type AlertTransport = Pick<OwnedMessages, "bot" | "get" | "send" | "reconcile">;
 type VerifyCard = (key: string, generation: number, bot: string, signal: AbortSignal) => Promise<string | null>;
@@ -21,6 +21,26 @@ const sendWindowMs = 120_000;
 const chaseLookupMs = 2_000;
 const priceTypes = ["currency_rate", "item_price"] as const;
 const phaseOf = (warmup: Warmup) => warmup.phase ?? warmup.state;
+
+function toOutcomeInput(signal: AlertSignal, outcome: AlertOutcomeKind): AlertOutcomeInput {
+  const { change, activity } = signal;
+  return {
+    type: signal.type,
+    marketGroup: signal.group,
+    signalKey: signal.key,
+    itemName: signal.item.name,
+    variant: signal.item.variant,
+    direction: signal.direction,
+    quote: change.current.quote,
+    prevPrice: change.reference.price,
+    currPrice: change.current.price,
+    percent: change.percent,
+    absolute: change.absolute,
+    activityKind: activity?.kind ?? null,
+    activityValue: activity?.value ?? null,
+    outcome,
+  };
+}
 
 export class AlertRunner {
   private readonly calendar: Intl.DateTimeFormat;
@@ -77,6 +97,11 @@ export class AlertRunner {
     const log = (entry: Record<string, unknown>) => this.log({
       component: "market_alerts", channel: this.target.channel, league: league.id, hour, day, ...entry,
     });
+    const record = (signals: readonly AlertSignal[], outcome: AlertOutcomeKind, at = this.clock()) => {
+      if (signals.length)
+        this.store.alerts.recordOutcomes(league.generation, hour, day, phase, at,
+          signals.map(item => toOutcomeInput(item, outcome)));
+    };
     if (confirmed) log({status: "evaluated", phase, qualifying: evidence.length, confirmed: confirmed.length});
 
     const eligibleUntil = Math.min(now + sendWindowMs, (hour + 1) * HOUR);
@@ -84,6 +109,7 @@ export class AlertRunner {
     try {
       this.transport ??= await this.connect(transportSignal);
     } catch (error) {
+      if (confirmed?.length) record(confirmed, "send_failed");
       if (!signal.aborted) log({status: "connection_failed", reason: fluxerFailure(error)});
       return;
     }
@@ -94,7 +120,10 @@ export class AlertRunner {
     } catch (error) {
       if (!signal.aborted) log({status: "reconciliation_failed", reason: fluxerFailure(error)});
     }
-    if (!confirmed?.length || transportSignal.aborted) return;
+    if (!confirmed?.length || transportSignal.aborted) {
+      if (confirmed?.length && transportSignal.aborted) record(confirmed, "expired");
+      return;
+    }
 
     const fresh = ({ observedAt }: AlertSignal, at: number) =>
       observedAt <= at && at - observedAt <= this.config.analytics.maxAgeMs;
@@ -105,43 +134,61 @@ export class AlertRunner {
         phaseOf(currentLeagueWarmup(latest, at, this.config.analytics)) === phase;
     };
     const available = this.store.alerts.available(league.generation, this.clock(), confirmed);
-    if (available.length < confirmed.length) log({status: "cooldown", count: confirmed.length - available.length});
+    if (available.length < confirmed.length) {
+      const availableKeys = new Set(available.map(({key}) => key));
+      record(confirmed.filter(({key}) => !availableKeys.has(key)), "cooldown");
+      log({status: "cooldown", count: confirmed.length - available.length});
+    }
     for (const type of priceTypes) {
+      const byType = available.filter(candidate => candidate.type === type);
+      if (!byType.length) continue;
       const evaluatedAt = this.clock();
-      const candidates = available.filter(candidate => candidate.type === type && fresh(candidate, evaluatedAt));
-      if (!candidates.length || !eligible(evaluatedAt)) continue;
+      const candidates = eligible(evaluatedAt) ? byType.filter(candidate => fresh(candidate, evaluatedAt)) : [];
+      const staleOrIneligible = byType.filter(candidate => !candidates.includes(candidate));
+      if (staleOrIneligible.length) record(staleOrIneligible, "expired", evaluatedAt);
+      if (!candidates.length) continue;
       const ranked = rankPriceSignals(candidates, this.config.analytics.weights);
       const options = {timezone: this.config.daily.timezone, colors: this.config.alerts.colors};
       const shortlist = buildPriceAlertMessage(ranked, league, options).included;
       const links = await this.cardLinks(shortlist, league.generation, transport.bot, transportSignal);
       const reservedAt = this.clock();
-      const current = ranked.filter(candidate => fresh(candidate, reservedAt));
-      if (!current.length || !eligible(reservedAt)) {
+      const current = eligible(reservedAt) ? ranked.filter(candidate => fresh(candidate, reservedAt)) : [];
+      const expiredAfterLookup = ranked.filter(candidate => !current.includes(candidate));
+      if (expiredAfterLookup.length) record(expiredAfterLookup, "expired", reservedAt);
+      if (!current.length) {
         log({type, status: "expired", count: ranked.length});
         continue;
       }
       if (current.length < ranked.length) log({type, status: "expired", count: ranked.length - current.length});
       const { message, included } = buildPriceAlertMessage(current, league, options, links);
+      const overflow = current.slice(included.length);
       const reservation = this.store.alerts.reserve({
         generation: league.generation, hour, type, day, now: reservedAt, eligibleUntil,
         limit: type === "currency_rate" ? this.config.alerts.dailyBudgets.currencyRate : this.config.alerts.dailyBudgets.itemPrice,
         target: {...this.target, bot: transport.bot}, signals: included,
       });
       if (reservation.state !== "reserved") {
+        record(included, reservation.state, reservedAt);
+        record(overflow, reservation.state === "quota" ? "quota" : "message_limit", reservedAt);
         log({type, status: reservation.state, count: included.length});
         continue;
       }
       const {key} = reservation;
-      if (included.length < current.length)
+      if (overflow.length) {
+        record(overflow, "message_limit", reservedAt);
         log({type, status: "message_limit", count: current.length - included.length});
+      }
       try {
         const row = await transport.send(key, message, eligibleUntil, transportSignal, () => {
           const at = this.clock();
           return eligible(at) && included.every(candidate => fresh(candidate, at));
         });
+        record(included, row.state === "unknown" ? "unknown" : "sent");
         log({type, key, status: row.state, included: included.length, message: row.message});
       } catch (error) {
-        if (!signal.aborted) log({type, key, status: transport.get(key)?.state ?? "send_failed",
+        const state = transport.get(key)?.state;
+        record(included, state === "unknown" ? "unknown" : state === "sent" ? "sent" : "send_failed");
+        if (!signal.aborted) log({type, key, status: state ?? "send_failed",
           reason: fluxerFailure(error)});
       } finally {
         this.store.alerts.release(key);
