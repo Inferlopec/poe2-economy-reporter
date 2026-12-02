@@ -6,7 +6,7 @@ import { dailySchema, DailyStore } from "../daily/store.js";
 import { commandCleanupSchema, CommandCleanupStore } from "../fluxer/command-cleanup.js";
 import { deliverySchema, DeliveryJournal } from "../fluxer/journal.js";
 import type { RetentionConfig } from "../fluxer/retention-config.js";
-import { HOUR, positive } from "../model.js";
+import { HOUR, positive } from "../shared.js";
 import { observationTime, sampleFreshnessAt, unchangedEvidenceAt } from "./evidence.js";
 import { marketHour } from "./model.js";
 import type {

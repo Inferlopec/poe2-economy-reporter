@@ -146,8 +146,9 @@ export class FluxerGateway {
     };
 
     const drain = async () => {
-      let event: Dispatch | undefined;
-      while ((event = queue.shift()) && !finished) {
+      while (!finished) {
+        const event = queue.shift();
+        if (!event) break;
         if (event.name === "READY" && !ready && !this.session) {
           const {session_id, user, version} = event.data;
           const bot = object(user);

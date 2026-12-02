@@ -21,7 +21,7 @@ import { MarketCollector } from "/app/dist/market-data/collector.js";
 import { marketConfig } from "/app/dist/market-data/config.js";
 import { PoeNinja } from "/app/dist/market-data/provider.js";
 import { MarketStore } from "/app/dist/market-data/store.js";
-import { HOUR } from "/app/dist/model.js";
+import { HOUR } from "/app/dist/shared.js";
 
 const path = "/app/data/market.sqlite";
 const seeded = existsSync(path);

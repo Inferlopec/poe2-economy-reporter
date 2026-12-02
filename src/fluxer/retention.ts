@@ -3,7 +3,7 @@ import type { FluxerLog } from "./gateway.js";
 import { OwnedMessages } from "./delivery.js";
 import type { DeliveryJournal } from "./journal.js";
 import { object, snowflake } from "./config.js";
-import { FluxerError, FluxerRest, fluxerFailure } from "./rest.js";
+import { FluxerError, type FluxerRest, fluxerFailure } from "./rest.js";
 
 export interface RetentionResult {
   channels: number;

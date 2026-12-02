@@ -13,7 +13,7 @@ import type { MarketStore } from "../market-data/store.js";
 import { label } from "../market-commands/item-card.js";
 import type { CardOptions } from "../market-commands/item-card.js";
 import { itemLabel } from "../market-commands/search.js";
-import { HOUR } from "../model.js";
+import { HOUR } from "../shared.js";
 import type { ChaseConfig } from "./config.js";
 import { buildChaseCard, buildChaseIndex } from "./presentation.js";
 import type { ChaseIndexItem } from "./presentation.js";

@@ -1,5 +1,5 @@
 import { object, snowflake } from "./config.js";
-import { FluxerError, FluxerRest } from "./rest.js";
+import { FluxerError, type FluxerRest } from "./rest.js";
 
 const viewChannel = 1n << 10n;
 const readHistory = 1n << 16n;

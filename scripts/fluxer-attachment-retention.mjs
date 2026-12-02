@@ -15,7 +15,7 @@ import { MarketAnalytics } from "../dist/market-analytics/service.js";
 import { MarketCommands } from "../dist/market-commands/commands.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { MarketStore } from "../dist/market-data/store.js";
-import { HOUR } from "../dist/model.js";
+import { HOUR } from "../dist/shared.js";
 import { sample, seedMarketCommandExample } from "../tests/fixtures/market-command-example.mjs";
 
 const chaseKey = "chase/card/attachment-retention-probe";

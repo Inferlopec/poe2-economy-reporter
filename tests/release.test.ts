@@ -7,8 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { VERSION } from "../dist/version.js";
 import { main } from "../dist/cli.js";
-import { discover } from "../dist/api.js";
-import { configure } from "../dist/config.js";
+import { PoeNinja } from "../dist/market-data/provider.js";
 import { extractReleaseNotes, releasePlan } from "../scripts/release-policy.mjs";
 import YAML from "yaml";
 
@@ -171,11 +170,17 @@ test("version output needs no configuration, bot token, network or production wr
 });
 
 test("public API User-Agent identifies the installed release", async () => {
-  await discover(configure({}, {}), null, async (_url, options) => {
+  const provider = new PoeNinja(async (_url, options) => {
+    const userAgent = new Headers(options?.headers).get("User-Agent") ?? "";
     assert.match(
-      options!.headers["User-Agent"],
+      userAgent,
       new RegExp(`^PoE2EconomyReporter/${VERSION.replaceAll(".", "\\.")} `),
     );
-    return Response.json([{ id: "Example League" }]);
+    return Response.json([{ id: "Example League", name: "Example League" }]);
   });
+  await provider.discover(null, new AbortController().signal, Date.now() + 60_000);
+});
+
+test("unknown CLI commands including removed preview reject with usage", async () => {
+  await assert.rejects(() => main(["preview", "--demo"]), /Usage:/);
 });

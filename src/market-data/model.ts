@@ -1,4 +1,33 @@
-import { exchange, HOUR, stash } from "../model.js";
+import { HOUR } from "../shared.js";
+
+export const exchange = [
+  "Currency",
+  "Fragments",
+  "Runes",
+  "SoulCores",
+  "Idols",
+  "LineageSupportGems",
+  "Essences",
+  "Ritual",
+  "Breach",
+  "Delirium",
+  "Abyss",
+  "Verisium",
+  "UncutGems",
+  "Expedition",
+] as const;
+
+export const stash = [
+  "UniqueWeapons",
+  "UniqueArmours",
+  "UniqueAccessories",
+  "UniqueFlasks",
+  "UniqueCharms",
+  "UniqueJewels",
+  "UniqueSanctumRelics",
+  "UniqueTablets",
+  "PrecursorTablets",
+] as const;
 
 export const marketHour = (time: number) => Math.floor(time / HOUR);
 

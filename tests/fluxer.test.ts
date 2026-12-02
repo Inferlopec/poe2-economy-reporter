@@ -403,7 +403,7 @@ test("Gateway identifies, heartbeats last processed sequence, resumes, and re-id
     const first = sockets[0]!;
     first.emit(hello);
     assert.equal(first.sent[0]?.op, 2);
-    assert.equal((first.sent[0]?.d as {token: string}).token, token);
+    assert.equal((first.sent[0]?.d as {token: string} | undefined)?.token, token);
     assert.equal(Object.hasOwn(first.sent[0]?.d as object, "intents"), false);
     first.dispatch(1, "READY", ready);
     first.dispatch(2, "MESSAGE_CREATE", {id: "105"});

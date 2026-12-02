@@ -14,7 +14,7 @@ import { MarketCommands, parseMarketCommand } from "../dist/market-commands/comm
 import { marketConfig } from "../dist/market-data/config.js";
 import { marketHour } from "../dist/market-data/model.js";
 import { MarketStore } from "../dist/market-data/store.js";
-import { HOUR } from "../dist/model.js";
+import { HOUR } from "../dist/shared.js";
 import { poll, sample, seedMarketCommandExample } from "./fixtures/market-command-example.mjs";
 
 const start = Date.UTC(2026, 11, 1, 10);
@@ -34,7 +34,7 @@ function fakeChannel(now: () => number) {
   const state = {
     messages: new Map<string, any>(),
     calls: [] as { method: string; path: string; body: any; upload: File | null }[],
-    before: undefined as ((method: string, path: string, body: any) => Promise<Response | void>) | undefined,
+    before: undefined as ((method: string, path: string, body: any) => Promise<Response | undefined>) | undefined,
     after: undefined as ((method: string, path: string, body: any) => void) | undefined,
     history: true,
   };

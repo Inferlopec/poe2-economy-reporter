@@ -8,7 +8,7 @@ import type { Warmup } from "../market-analytics/warmup.js";
 import type { MarketConfig } from "../market-data/config.js";
 import { marketHour } from "../market-data/model.js";
 import type { MarketStore } from "../market-data/store.js";
-import { HOUR } from "../model.js";
+import { HOUR } from "../shared.js";
 import { buildPriceAlertMessage } from "./presentation.js";
 import { evaluatePriceSignals, rankPriceSignals } from "./signals.js";
 import type { AlertSignal } from "./signals.js";

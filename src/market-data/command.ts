@@ -11,7 +11,7 @@ import { DailyRunner } from "../daily/runner.js";
 import { buildDailyReport } from "../daily/report.js";
 import { currentLeagueWarmup, MarketAnalytics } from "../market-analytics/service.js";
 import { MarketCommands } from "../market-commands/commands.js";
-import { lock } from "../storage.js";
+import { lock } from "./lock.js";
 import { VERSION } from "../version.js";
 import { MarketCollector, nextEligibleCollectionAt } from "./collector.js";
 import { loadMarketConfig } from "./config.js";
@@ -78,7 +78,10 @@ export async function marketCommand(
         warmup: status.league ? currentLeagueWarmup(status.league, now, config.analytics) : null,
         configuredSources: config.sources,
         retentionConfig: config.retention,
-        fluxerAttachmentReclamation: "unverified",
+        fluxerAttachmentReclamation: {
+          chaseChartLayout: "ordinary_attachment",
+          runtimeVerification: "not_checked_at_runtime",
+        },
         databaseBytes: await fileSize(path), walBytes: await fileSize(path + "-wal") }, null, 2));
       return;
     } finally {

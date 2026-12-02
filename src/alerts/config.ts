@@ -1,4 +1,4 @@
-import { HOUR } from "../model.js";
+import { HOUR } from "../shared.js";
 import type { MovementGroup } from "../market-analytics/config.js";
 import { settings } from "../market-analytics/config.js";
 

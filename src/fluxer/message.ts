@@ -53,7 +53,7 @@ const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 export function safeText(value: string): string {
   return value.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, " ")
-    .replace(/([\\`*_~|<>{}\[\]()#!+=.:>-])/g, "\\$1")
+    .replace(/([\\`*_~|<>{}[\]()#!+=.:>-])/g, "\\$1")
     .replace(/@/g, "@\u200b");
 }
 

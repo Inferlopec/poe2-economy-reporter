@@ -85,16 +85,6 @@ export type AlertReserveResult =
   | { state: "reserved"; key: string }
   | { state: "quota" | "unavailable" };
 
-interface ReservationRow extends AlertTarget {
-  key: string;
-  generation: number;
-  hour: number;
-  type: AlertType;
-  day: string;
-  eligibleUntil: number;
-  reservedAt: number;
-}
-
 interface LockRow {
   generation: number;
   signalKey: string;

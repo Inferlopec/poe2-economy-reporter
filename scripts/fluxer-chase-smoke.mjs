@@ -15,7 +15,7 @@ import { MarketCommands } from "../dist/market-commands/commands.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { marketHour } from "../dist/market-data/model.js";
 import { MarketStore } from "../dist/market-data/store.js";
-import { HOUR } from "../dist/model.js";
+import { HOUR } from "../dist/shared.js";
 import { poll, sample, seedMarketCommandExample } from "../tests/fixtures/market-command-example.mjs";
 
 async function smoke() {

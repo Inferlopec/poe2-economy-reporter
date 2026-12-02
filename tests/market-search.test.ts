@@ -41,6 +41,19 @@ test("search handles exact, verified aliases, partial, fuzzy and no-match querie
   assert.deepEqual(searchMarketItems(catalog, "level 18"), []);
 });
 
+test("allowedKeys does not let untracked sourceId slugs shadow partial matches", () => {
+  const currencies = [
+    item("chaos", "Chaos Orb"),
+    item("perfect-chaos-orb", "Perfect Chaos Orb"),
+    ...catalog,
+  ];
+  assert.deepEqual(searchMarketItems(currencies, "chaos").map(({ key }) => key), ["chaos"]);
+  const tracked = new Set(["perfect-chaos-orb", "charm-plain"]);
+  assert.deepEqual(searchMarketItems(currencies, "chaos", tracked).map(({ key }) => key), ["perfect-chaos-orb"]);
+  assert.deepEqual(searchMarketItems(currencies, "Chaos Orb", tracked), []);
+  assert.deepEqual(searchMarketItems(currencies, "Stone Charm (Corrupted)", tracked), []);
+});
+
 test("ambiguous variants and corruption identities stay explicit", () => {
   assert.deepEqual(searchMarketItems(catalog, "Precursor Tablet").map(({ key }) => key), ["precursor-normal", "precursor-rare"]);
   assert.equal(itemLabel(catalog[3]!), "Precursor Tablet (Normal)");

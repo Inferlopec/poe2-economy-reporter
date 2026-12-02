@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { HOUR } from "../dist/model.js";
+import { HOUR } from "../dist/shared.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { normalizeOverview } from "../dist/market-data/provider.js";
 import { MarketStore } from "../dist/market-data/store.js";

@@ -1,4 +1,4 @@
-import { HOUR } from "../model.js";
+import { HOUR } from "../shared.js";
 import type { DailyConfig } from "./config.js";
 
 const minute = 60_000;

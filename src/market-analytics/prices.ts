@@ -1,4 +1,4 @@
-import { HOUR, positive } from "../model.js";
+import { HOUR, positive } from "../shared.js";
 import { observationTime, sampleFreshnessAt } from "../market-data/evidence.js";
 import { marketHour } from "../market-data/model.js";
 import type { ActivityKind } from "../market-data/model.js";

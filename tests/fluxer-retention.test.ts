@@ -80,9 +80,11 @@ test("v5 migration backfills expiry from delivery time and flags only prior-gene
     (instance, bot, key, guild, channel, digest, nonce, eligibleUntil, requestedAt, attemptedAt,
       retryVersion, checkedAt, state, message, deliveredAt)
     VALUES (?, ?, ?, ?, ?, 'd', ?, ?, ?, ?, NULL, ?, 'sent', ?, ?)`);
-  keys.forEach((key, index) => put.run(api, bot, key, guild, channel, `legacy-${index}`,
-    start + 7 * 24 * 60 * 60_000, index === 2 ? start - 10_000 : start,
-    start - 5_000, start, `old-message-${index}`, start - 1000));
+  keys.forEach((key, index) => {
+    put.run(api, bot, key, guild, channel, `legacy-${index}`,
+      start + 7 * 24 * 60 * 60_000, index === 2 ? start - 10_000 : start,
+      start - 5_000, start, `old-message-${index}`, start - 1000);
+  });
   try {
     const journal = new DeliveryJournal(db, {dailyHours: 24, alertsHours: 48, marketHours: 12});
     journal.migrateRetention(3, start, start + 1);
@@ -203,7 +205,7 @@ test("rollover marks sent/unknown Daily and Alert rows, removes unattempted old 
     assert.equal(journal.get(api, bot, "daily/2026-12-03/1")?.rolloverRequested, 1);
     assert.equal(journal.get(api, bot, "daily/2026-12-03/1")?.expiresAt, start + 3 + 72 * 60 * 60_000);
     assert.equal(journal.retentionDestinations(api, bot, guild, start + 4, start - 1, 20).length, 1);
-    let now = start + 4;
+    const now = start + 4;
     const cleanup = workerFixture(journal, () => now);
     const result = await cleanup.worker.step(new AbortController().signal);
     assert.equal(result.deleted, 3);

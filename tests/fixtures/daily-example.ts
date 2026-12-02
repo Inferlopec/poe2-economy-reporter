@@ -2,16 +2,67 @@ import type { DailyAnalysis } from "../../src/market-analytics/service.js";
 import type { MovementGroup } from "../../src/market-analytics/config.js";
 import type { Movement } from "../../src/market-analytics/ranking.js";
 import type { MarketGroup } from "../../src/market-data/model.js";
-import { demoItemNames } from "../../dist/demo-names.js";
 
 const groups: MovementGroup[] = ["currency_movers", "socketables", "crafting", "lineage_supports", "popular_uniques"];
 const namesByGroup: Record<MovementGroup, readonly string[]> = {
   currency_movers: ["Fracturing Orb", "Perfect Jeweller's Orb", "Greater Chaos Orb",
     "Greater Jeweller's Orb", "Orb of Chance", "Vaal Orb", "Perfect Regal Orb", "Greater Exalted Orb"],
-  socketables: demoItemNames.Runes,
-  crafting: demoItemNames.Essences,
-  lineage_supports: demoItemNames.LineageSupportGems,
-  popular_uniques: demoItemNames.UniqueArmours,
+  socketables: [
+    "Aldur's Legacy",
+    "Ancient Rune of Detonation",
+    "Ancient Rune of Retaliation",
+    "Ancient Rune of Splinters",
+    "Ancient Rune of the Titan",
+    "Astrid's Creativity",
+    "Betrayal of Aldur",
+    "Body Rune",
+    "Breath of Aldur",
+    "Cadigan's Epiphany",
+    "Ancient Rune of Shattering",
+    "Ancient Rune of Witchcraft",
+  ],
+  crafting: [
+    "Essence of Delirium",
+    "Essence of Electricity",
+    "Essence of the Breach",
+    "Greater Essence of Alacrity",
+    "Greater Essence of Command",
+    "Greater Essence of Enhancement",
+    "Greater Essence of Grounding",
+    "Greater Essence of Insulation",
+    "Greater Essence of Opulence",
+    "Greater Essence of Ruin",
+    "Greater Essence of Sorcery",
+    "Lesser Essence of Ice",
+  ],
+  lineage_supports: [
+    "Ahn's Citadel",
+    "Ailith's Chimes",
+    "Amanamu's Tithe",
+    "Arbiter's Reach",
+    "Arjun's Medal",
+    "Atalui's Bloodletting",
+    "Atziri's Allure",
+    "Atziri's Impatience",
+    "Breachlord's Amalgam",
+    "Breachlord's Rift",
+    "Catha's Brilliance",
+    "Arakaali's Lust",
+  ],
+  popular_uniques: [
+    "Temporalis",
+    "Morior Invictus",
+    "Skin of the Loyal",
+    "Death Articulated",
+    "Pragmatism",
+    "Silks of Veneration",
+    "Solus Ipse",
+    "Rathpith Globe",
+    "Tabula Rasa",
+    "Sine Aequo",
+    "Alpha's Howl",
+    "Nightfall",
+  ],
 };
 const bossNames = ["Ancient Crisis Fragment", "Faded Crisis Fragment", "Weathered Crisis Fragment",
   "An Audience with the King", "Kulemak's Invitation"];

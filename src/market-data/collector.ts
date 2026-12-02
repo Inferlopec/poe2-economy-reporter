@@ -1,4 +1,4 @@
-import { HOUR } from "../model.js";
+import { HOUR } from "../shared.js";
 import type {
   CurrentLeague, HealthStatus, MarketSource, ResponseMetadata, SourceHealth,
 } from "./model.js";

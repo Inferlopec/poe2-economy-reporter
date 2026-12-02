@@ -1,5 +1,5 @@
-import { bossIds, craftingIds } from "../catalog.js";
-import { stash } from "../model.js";
+import { bossIds, craftingIds } from "./catalog.js";
+import { stash } from "./model.js";
 import type { MarketGroup, Mechanic, Source } from "./model.js";
 
 export const coreCurrencies = [

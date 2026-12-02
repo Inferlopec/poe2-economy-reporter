@@ -4,7 +4,7 @@ import type { DeliveryJournal, DeliveryRow } from "./journal.js";
 import { messageBody, validateMessage, withMarker } from "./message.js";
 import type { Message } from "./message.js";
 import { canReadHistory } from "./permissions.js";
-import { FluxerError, FluxerRest, readMessage } from "./rest.js";
+import { FluxerError, type FluxerRest, readMessage } from "./rest.js";
 import type { RemoteMessage } from "./rest.js";
 
 const marker = (nonce: string) => `Reporter delivery ${nonce}`;

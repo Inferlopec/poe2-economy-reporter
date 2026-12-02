@@ -1,4 +1,4 @@
-import { HOUR } from "../../dist/model.js";
+import { HOUR } from "../../dist/shared.js";
 import { marketHour } from "../../dist/market-data/model.js";
 import { publicationGroup } from "../../dist/market-data/taxonomy.js";
 

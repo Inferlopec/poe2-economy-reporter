@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { positive, record } from "../model.js";
+import { positive, record } from "../shared.js";
 import { VERSION } from "../version.js";
 import { responseAgeMs } from "./evidence.js";
 import type {

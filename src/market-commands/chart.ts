@@ -1,6 +1,6 @@
 import { marketDataAttribution } from "../market-data/attribution.js";
 import { deflateSync } from "node:zlib";
-import { HOUR } from "../model.js";
+import { HOUR } from "../shared.js";
 import { marketHour } from "../market-data/model.js";
 import { formatTime } from "../market-analytics/display.js";
 import type { PriceHistory } from "../market-analytics/prices.js";
@@ -64,8 +64,9 @@ class Raster {
     for (let row = y0; row < y1; row++) for (let col = x0; col < x1; col++) this.pixel(col, row, color);
   }
   line(x0: number, y0: number, x1: number, y1: number, color: RGB, thickness = 1) {
-    let dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-    let dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1, error = dx + dy;
+    const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    let error = dx + dy;
     while (true) {
       this.fillRect(x0 - Math.floor(thickness / 2), y0 - Math.floor(thickness / 2), thickness, thickness, color);
       if (x0 === x1 && y0 === y1) break;

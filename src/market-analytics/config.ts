@@ -1,4 +1,4 @@
-import { HOUR, record } from "../model.js";
+import { HOUR, record } from "../shared.js";
 import type { MarketGroup } from "../market-data/model.js";
 
 export const movementGroups = [

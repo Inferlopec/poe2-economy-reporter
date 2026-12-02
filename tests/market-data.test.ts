@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { HOUR } from "../dist/model.js";
+import { HOUR } from "../dist/shared.js";
 import { buildDailyReport } from "../dist/daily/report.js";
 import { MarketAnalytics } from "../dist/market-analytics/service.js";
 import { buildItemCard } from "../dist/market-commands/item-card.js";
@@ -20,7 +20,6 @@ const fixture = async (name, recent = true) => JSON.parse(await readFile(new URL
   `./fixtures/${recent ? "market-data/" : ""}${name}.json`, import.meta.url), "utf8"));
 const currency = { type: "Currency", family: "exchange" };
 const tablets = { type: "PrecursorTablets", family: "stash" };
-const charm = { type: "UniqueCharms", family: "stash" };
 const signal = () => new AbortController().signal;
 const available = (id) => [{ id, name: id }, { id: "Standard", name: "Standard" }];
 const status = (code, headers = {}) => new Response(null, { status: code, headers });

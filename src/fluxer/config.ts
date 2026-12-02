@@ -25,7 +25,7 @@ export function fluxerConfig(env = process.env) {
     throw Error("FLUXER_API_URL must be the public API base URL from Fluxer instance discovery, without /v1");
   const apiURL = api.href.replace(/\/+$/, "");
   const app = endpoint(env.FLUXER_WEB_URL || api.origin, ["https:", "http:"]);
-  if (!app || app.pathname !== "/") throw Error("FLUXER_WEB_URL must be the Fluxer client origin");
+  if (app?.pathname !== "/") throw Error("FLUXER_WEB_URL must be the Fluxer client origin");
   const token = env.FLUXER_BOT_TOKEN;
   if (!token || !/^[!-~]{1,256}$/.test(token)) throw Error("FLUXER_BOT_TOKEN must contain the raw bot token");
   const guild = env.FLUXER_GUILD_ID;

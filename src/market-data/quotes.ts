@@ -1,4 +1,4 @@
-import { positive } from "../model.js";
+import { positive } from "../shared.js";
 
 export type PriceQuote = "divine" | "exalted";
 

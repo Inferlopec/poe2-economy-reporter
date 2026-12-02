@@ -1,9 +1,6 @@
 import { VERSION } from "./version.js";
-import { demo } from "./demo.js";
-import { showcase } from "./showcase.js";
-import { report } from "./format.js";
 
-const usage = "Usage: --version | start | check | collect [--once] | market-status [--health | --clear-provider-block] | preview --demo [--all | --case <id>]";
+const usage = "Usage: --version | start | check | collect [--once] | market-status [--health | --clear-provider-block]";
 
 export async function main(
   args = process.argv.slice(2),
@@ -30,17 +27,7 @@ export async function main(
       sources: market.sources.length}));
     return;
   }
-  if (command !== "preview" || args[1] !== "--demo") throw Error(usage);
-  if (args.length === 2) {
-    const {c, h, now} = demo();
-    output(JSON.stringify(report(h, c, now), null, 2));
-  } else if (args.length === 3 && args[2] === "--all") {
-    output(JSON.stringify(showcase(), null, 2));
-  } else if (args.length === 4 && args[2] === "--case" && args[3] && !args[3].startsWith("--")) {
-    output(JSON.stringify(showcase(args[3]), null, 2));
-  } else {
-    throw Error(usage);
-  }
+  throw Error(usage);
 }
 
 if (process.argv[1]?.endsWith("/cli.js"))

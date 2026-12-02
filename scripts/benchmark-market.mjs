@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { HOUR } from "../dist/model.js";
+import { HOUR } from "../dist/shared.js";
 import { marketSources } from "../dist/market-data/model.js";
 import { MarketStore } from "../dist/market-data/store.js";
 

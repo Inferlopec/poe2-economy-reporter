@@ -10,8 +10,7 @@ import { marketHelp, parseMarketCommand } from "../market-commands/commands.js";
 import type { MarketCommands } from "../market-commands/commands.js";
 import { FluxerError, FluxerRest, fluxerFailure } from "./rest.js";
 import { canManageMessages, canReadHistory } from "./permissions.js";
-import { CommandCleanupStore } from "./command-cleanup.js";
-import type { CommandCleanupRow } from "./command-cleanup.js";
+import type { CommandCleanupStore, CommandCleanupRow } from "./command-cleanup.js";
 import { MarketWelcome } from "./market-welcome.js";
 
 const responseLifetime = 5 * 60_000;
@@ -126,7 +125,7 @@ export async function runFluxer(
       : cleanup.inFlight(rest.apiURL, owned.bot, config.guild, config.channel);
     const now = Date.now();
     for (const plan of active) {
-      if (!plan || plan.state !== "in_flight") continue;
+      if (plan?.state !== "in_flight") continue;
       const state = commandReceipts(owned, plan);
       if (state === "complete") cleanup.markComplete(plan);
       else if (state === "incomplete" && now >= plan.expiresAt) cleanup.discard(plan);

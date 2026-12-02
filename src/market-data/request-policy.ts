@@ -1,4 +1,4 @@
-import { HOUR } from "../model.js";
+import { HOUR } from "../shared.js";
 
 export const collectionIntervalMs = HOUR;
 export const requestSpacingMs = 2_000;

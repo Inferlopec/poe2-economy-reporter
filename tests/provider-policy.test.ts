@@ -15,7 +15,7 @@ import { marketHour } from "../dist/market-data/model.js";
 import { PoeNinja } from "../dist/market-data/provider.js";
 import { collectHours } from "../dist/market-data/schedule.js";
 import { MarketStore } from "../dist/market-data/store.js";
-import { HOUR } from "../dist/model.js";
+import { HOUR } from "../dist/shared.js";
 
 const start = Date.UTC(2026, 11, 2, 10);
 const currency = {type: "Currency", family: "exchange"} as const;
@@ -314,6 +314,10 @@ test("market-status exposes the persisted block and clears only through the expl
     assert.equal(status.provider.blocked.endpoint, "Currency");
     assert.equal(status.provider.last24Hours.http403, 1);
     assert.equal(status.provider.nextEligibleCollectionAt, null);
+    assert.deepEqual(status.fluxerAttachmentReclamation, {
+      chaseChartLayout: "ordinary_attachment",
+      runtimeVerification: "not_checked_at_runtime",
+    });
     await run("--clear-provider-block");
     assert.equal(JSON.parse(output.pop()!).blockCleared, true);
     await run();

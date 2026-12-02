@@ -155,7 +155,7 @@ export class MarketCommands {
     const tracked = command === "chase remove" ? this.chase?.trackedKeys(catalog.league.generation) : undefined;
     const matches = searchMarketItems(catalog.items, query, tracked);
     const operation = { command, period };
-    if (!matches.length) return notice(tracked ? "No matching tracked item. Use \`!poe chase list\` to see the watchlist."
+    if (!matches.length) return notice(tracked ? "No matching tracked item. Use `!poe chase list` to see the watchlist."
       : "No matching item in the current league. Try an item name or alias.");
     if (matches.length === 1) return this.show(matches[0]!.key, operation, catalog.league.generation, now);
     this.selections.set(user, channel, catalog.league.generation, operation, matches.map(item => item.key), now);

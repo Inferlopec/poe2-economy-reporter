@@ -13,6 +13,27 @@ The current checkout includes the standalone market collector, shared analytics,
 | `#chase_items` | Persistent cards and one pinned watchlist index |
 | `#alerts` | Confirmed six-hour currency-rate and item-price moves |
 
+## Architecture
+
+```mermaid
+flowchart LR
+  PoeNinja["poe.ninja Public Economy API"] --> Collector["MarketCollector (UTC-hour serial polling, ETag, 429/403 guards)"]
+  Collector --> Store["SQLite (market.sqlite: catalog, samples, rates, observations, journals)"]
+  Store --> Analytics["MarketAnalytics (freshness, eligibility, ranking, Warmup)"]
+  Analytics --> Daily["DailyRunner"]
+  Analytics --> Alerts["AlertRunner"]
+  Analytics --> Chase["ChaseService"]
+  Analytics --> Commands["MarketCommands"]
+  Daily --> Transport["Fluxer Transport (REST, Gateway, OwnedMessages, DeliveryRetention)"]
+  Alerts --> Transport
+  Chase --> Transport
+  Commands --> Transport
+  Transport --> DailyCh["#daily"]
+  Transport --> AlertsCh["#alerts"]
+  Transport --> ChaseCh["#chase_items"]
+  Transport --> MarketCh["#market"]
+```
+
 ## Installation and operation
 
 Follow the [installation guide](docs/INSTALLATION.md) for the image-based Docker Compose setup, least-privilege Fluxer permissions, configuration preflight, upgrades, health checks, diagnostics, and recovery. The default Compose file uses the pinned `0.4.0-rc.2` Linux/amd64 image. A separate overlay is available for source builds and development.

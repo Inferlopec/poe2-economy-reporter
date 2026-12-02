@@ -1,4 +1,4 @@
-import { HOUR } from "../model.js";
+import { HOUR } from "../shared.js";
 import type { WarmupPhase, WarmupSettings } from "./config.js";
 
 export interface Warmup {

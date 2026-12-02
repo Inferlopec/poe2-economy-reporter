@@ -10,7 +10,7 @@ import { retentionConfigSchema } from "../fluxer/retention-config.js";
 import type { RetentionConfig } from "../fluxer/retention-config.js";
 import { analyticsConfig, settings } from "../market-analytics/config.js";
 import type { AnalyticsConfig } from "../market-analytics/config.js";
-import { record } from "../model.js";
+import { record } from "../shared.js";
 import { marketSources } from "./model.js";
 import type { MarketFamily, MarketSource } from "./model.js";
 

@@ -1,6 +1,6 @@
 import { FluxerError } from "./rest.js";
 import type { RemoteMessage } from "./rest.js";
-import { deliveryDigest, OwnedMessages } from "./delivery.js";
+import { deliveryDigest, type OwnedMessages } from "./delivery.js";
 import type { FluxerLog } from "./gateway.js";
 import type { FluxerRest } from "./rest.js";
 import { fluxerFailure } from "./rest.js";

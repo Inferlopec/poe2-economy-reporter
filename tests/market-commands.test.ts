@@ -5,7 +5,7 @@ import { validateMessage } from "../dist/fluxer/message.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { MarketStore } from "../dist/market-data/store.js";
 import { MarketAnalytics } from "../dist/market-analytics/service.js";
-import { HOUR } from "../dist/model.js";
+import { HOUR } from "../dist/shared.js";
 import { poll, sample, seedMarketCommandExample } from "./fixtures/market-command-example.mjs";
 
 const now = Date.UTC(2026, 10, 30, 12);
