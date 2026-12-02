@@ -120,7 +120,7 @@ test("hourly publication groups item alerts, recovers an accepted ambiguous POST
   assert.match(fields.get("Confirmation"), /Two independent qualifying snapshots/);
   assert.match(fields.get("Chase"), /\/channels\/100\/103\/104/);
   assert.ok(!fall.fields.some(field => field.name === "Chase"));
-  assert.match(rise.footer.text, /poe\.ninja/);
+  assert.match(rise.description, /Market data: poe\.ninja/);
   assert.match(calls[1].embeds[0].footer.text, /Reporter delivery [a-f0-9]{32}$/);
   for (const call of calls) assert.deepEqual(call.allowed_mentions,
     {parse: [], users: [], roles: [], replied_user: false});
@@ -206,7 +206,7 @@ test("Early Economy skips a Launch rise and sends one bounded message for a newl
     [["launch", 0, 0], ["early", 0, 0], ["early", 0, 0], ["early", 12, 0], ["early", 12, 12]]);
 });
 
-test("schema v4 keeps selected league, Chase and delivery ownership when upgraded to v6", async () => {
+test("schema v4 keeps selected league, Chase and delivery ownership when upgraded to v7", async () => {
   const dir = await mkdtemp(join(tmpdir(), "reporter-alert-schema-"));
   const path = join(dir, "market.sqlite");
   const now = Date.UTC(2026, 11, 1);
@@ -220,7 +220,7 @@ test("schema v4 keeps selected league, Chase and delivery ownership when upgrade
     store.close();
     const previous = new DatabaseSync(path);
     removeAlertTables(previous);
-    previous.exec("PRAGMA user_version = 4");
+    previous.exec("DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 4");
     previous.close();
 
     store = new MarketStore(path, true);
@@ -228,7 +228,7 @@ test("schema v4 keeps selected league, Chase and delivery ownership when upgrade
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 6);
+      assert.equal(store.status().schemaVersion, 7);
       assert.deepEqual(store.currentLeague(), league);
       assert.deepEqual(store.chase.list().map(entry => ({...entry})), [tracked.entry]);
       assert.equal(store.delivery.get(target.instance, bot, "chase/card/old")?.state, "pending");

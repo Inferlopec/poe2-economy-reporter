@@ -6,6 +6,10 @@ M1 reuses the TypeScript and Node 24 toolchain, the provider category constants,
 
 The 0.3 runtime uses fixed or permissive league discovery, converts prices during normalization, filters collection by report coverage, and retains seven days of JSON history. Its conditional retrieval path appends newly timestamped copies on HTTP 304. Those behaviors are unsafe for the new market lifecycle and history. The M1 collector has an independent CLI entry and a dedicated volume. M3 replaces transport and retains the standalone collector. Release packaging is tracked in M10.
 
+## Historical provider probe — 2026-11-30
+
+The recorded live probe selected `Forbidden Rites` and received nonempty HTTP 200 JSON from all 23 then-configured PoE2 overview types. Exchange and stash requests carried the selected league ID. The pass produced 1,298 catalog entries and observations. The live league list also contained another softcore temporary league, Hardcore variants, Standard and Hardcore. Responses included both cacheable exchange data and revalidated stash/discovery data; one exchange response had `Cache-Control: max-age=1800` and `Age: 774`. The economy league response lacked a start timestamp. A separate unauthenticated GGG league endpoint probe returned HTTP 401. These are observations from that date, not current guarantees or numerical provider policy. No market-price examples are repeated here. Current fixture data is synthetic, and the active request safeguards are documented in the [current integration contract](../integrations/POE_NINJA.md).
+
 ## Storage benchmark
 
 Run the workload with production schema and inserts on the target filesystem.

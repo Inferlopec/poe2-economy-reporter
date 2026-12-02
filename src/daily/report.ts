@@ -1,3 +1,4 @@
+import { marketDataLink } from "../market-data/attribution.js";
 import { display, formatTime } from "../market-analytics/display.js";
 import type { DailyAnalysis } from "../market-analytics/service.js";
 import type { MovementGroup } from "../market-analytics/config.js";
@@ -48,7 +49,7 @@ function reportContext(data: DailyAnalysis, now: number, timezone: string, sourc
   const observed = latest ? formatTime(latest, timezone) : "none";
   const warmup = warmupLine(data);
   return [
-    [safeText(data.league.name), "poe.ninja", sourceStatus, warmup].filter(Boolean).join(" · "),
+    [safeText(data.league.name), marketDataLink, sourceStatus, warmup].filter(Boolean).join(" · "),
     `${observationLabel} ${observed} · updated ${formatTime(now, timezone)}`,
   ].join("\n");
 }
@@ -201,7 +202,7 @@ export function buildDailyReport(analysis: DailyAnalysis | null, now: number,
   // Validate timezone eagerly; invalid configuration must not create an unrenderable report.
   formatTime(now, options.timezone);
   if (!analysis) {
-    const failure: Message = { content: `🟡 Daily report unavailable: no current league has been selected · poe.ninja · updated ${formatTime(now, options.timezone)}.` };
+    const failure: Message = { content: `🟡 Daily report unavailable: no current league has been selected · ${marketDataLink} · updated ${formatTime(now, options.timezone)}.` };
     validateWithMarker(failure);
     return [failure];
   }
@@ -215,7 +216,7 @@ export function buildDailyReport(analysis: DailyAnalysis | null, now: number,
     const lastObserved = analysis.sourceFreshness.reduce((max, source) =>
       source.latestObservationAt === null ? max : Math.max(max, source.latestObservationAt), 0);
     const observation = lastObserved ? ` Last observation: ${formatTime(lastObserved, options.timezone)}.` : "";
-    const failure: Message = { content: text(`🟡 Daily report has no fresh market sources for ${analysis.league.name}: ${detail} · poe.ninja.${observation} Updated ${formatTime(now, options.timezone)}.`, 500) };
+    const failure: Message = { content: text(`🟡 Daily report has no fresh market sources for ${analysis.league.name}: ${detail} · ${marketDataLink}.${observation} Updated ${formatTime(now, options.timezone)}.`, 500) };
     validateWithMarker(failure);
     return [failure];
   }

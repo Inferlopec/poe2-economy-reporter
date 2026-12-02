@@ -75,6 +75,30 @@ docker compose exec reporter node dist/cli.js market-status
 
 Startup initializes SQLite. The first valid league discovery selects the current trade league. Daily runs at 09:00 `Europe/Riga`. The health check verifies database access. Use `market-status` and the service logs to check Fluxer connectivity, source freshness, league selection, delivery, cleanup, and disk usage.
 
+## poe.ninja collection and provider recovery
+
+This section describes the provider safeguards in the current repository checkout. The already-published `0.4.0-rc.1` image predates these changes; its CLI does not include `--clear-provider-block`. Use a source build containing this milestone for the commands below. No new release image is published by this change.
+
+Run one collector for a given installation. The collector uses UTC-hour windows, a random 0–60 second startup delay, serial requests with two seconds between request starts, a 20-second timeout, and at most one transient retry after five seconds. These are application safeguards; they are not numerical limits published by poe.ninja. Collection and a `Retry-After` pause survive container restarts through the same SQLite volume. Separate installations with separate volumes do not share cooldown state and can multiply aggregate requests, so do not run multiple independent collectors for the same operator workload.
+
+HTTP 429 pauses the whole poe.ninja collection cycle. The cooldown honors the response's `Retry-After` value or falls back to five minutes, and `market-status` reports its deadline and provider request counters. HTTP 403 persists a provider-blocked state, and the collector sends no further poe.ninja requests while blocked. Resolve the access issue before clearing it. Stop the service and use the same mounted database to clear the block:
+
+```sh
+docker compose stop reporter
+docker compose run --rm --no-deps reporter market-status --clear-provider-block
+docker compose up -d reporter
+```
+
+The command records whether it cleared a block. If the response remains HTTP 403, stop collection again and follow the provider's access requirements; do not retry around the restriction. Restarting alone does not clear a persisted 403 block. The `market-status` provider diagnostics show the blocked endpoint and time, and 429 cooldown status when present.
+
+For the standalone collector, use its service and volume instead:
+
+```sh
+docker compose -f compose.market.yaml stop market
+docker compose -f compose.market.yaml run --rm --no-deps market market-status --clear-provider-block
+docker compose -f compose.market.yaml up -d market
+```
+
 From a human Fluxer account, send an ordinary message followed by `!poe help` in the Market channel. Confirm that the bot replies once, removes the completed command, and leaves the ordinary message in place. If Chase is configured, confirm that its channel has one pinned watchlist index.
 
 ## Restart, update, and back up
@@ -85,6 +109,8 @@ Restart the service without removing its data:
 docker compose restart reporter
 docker compose logs -f reporter
 ```
+
+The collector resumes through the same volume, observes persisted provider cooldown or blocked state, and does not ingest late responses into an earlier UTC-hour window. A 403 block requires the explicit operator reset described above.
 
 Before a version change, stop the application cleanly and copy its data to a new backup directory:
 
@@ -141,6 +167,7 @@ docker compose -f compose.market.yaml -f compose.market.build.yaml up -d --build
 - Disk use depends on item coverage and league duration. The specification's rough estimate is about 2 GB for approximately 5,000 items over 120 days; monitor the volume with `market-status` and host tools.
 - Market-alert selection and launch-period behavior need review against live observations after deployment. Defaults are configurable; review the [M7 calibration follow-up](ROADMAP.md#m7--market-alerts) before changing them.
 - Server-specific REST, Gateway, permissions, and attachment behavior can change after Fluxer upgrades. Consult the [verified integration records](integrations/README.md).
+- Provider request safeguards reduce unnecessary traffic but do not grant rights to retain, display, redistribute, or commercially use poe.ninja data. Read the [provider integration contract](integrations/POE_NINJA.md) and review applicable terms.
 
 ## Troubleshooting
 

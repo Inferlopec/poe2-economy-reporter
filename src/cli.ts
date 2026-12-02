@@ -3,7 +3,7 @@ import { demo } from "./demo.js";
 import { showcase } from "./showcase.js";
 import { report } from "./format.js";
 
-const usage = "Usage: --version | start | check | collect [--once] | market-status [--health] | preview --demo [--all | --case <id>]";
+const usage = "Usage: --version | start | check | collect [--once] | market-status [--health | --clear-provider-block] | preview --demo [--all | --case <id>]";
 
 export async function main(
   args = process.argv.slice(2),

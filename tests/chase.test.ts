@@ -172,6 +172,7 @@ test("Chase validates configuration and publishes exactly one pinned empty index
   const index = ctx.index();
   assert.equal(index.pinned, true);
   assert.match(index.embeds[0].description, /!poe chase add.*!poe chase remove.*!poe chase list/);
+  assert.match(index.embeds[0].description, /Market data: poe\.ninja/);
   assert.equal(ctx.run("!poe chase list").embeds[0].url, `${target.webURL}/channels/100/101/${index.id}`);
   assert.match(ctx.run("!poe help").embeds[0].fields.at(-1).value, /!poe chase add/);
   ctx.restart();

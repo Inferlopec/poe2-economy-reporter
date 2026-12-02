@@ -1,3 +1,4 @@
+import { marketDataLink } from "../market-data/attribution.js";
 import type { ChaseService } from "../chase/service.js";
 import type { Message } from "../fluxer/message.js";
 import { formatTime } from "../market-analytics/display.js";
@@ -99,7 +100,7 @@ export class MarketCommands {
   }
 
   private context(league: CurrentLeague, now: number) {
-    return `${label(league.name, 100)} · poe.ninja · Updated ${formatTime(now, this.options.timezone)}`;
+    return `${label(league.name, 100)} · Updated ${formatTime(now, this.options.timezone)}`;
   }
 
   private chaseCommand(args: string, request: Request): Message[] {
@@ -120,6 +121,7 @@ export class MarketCommands {
     if (!rates || !league) return noLeague();
     return [{ embeds: [{
       title: "Core Exchange Rates",
+      description: marketDataLink,
       color: this.options.colors.core_currency,
       fields: rates.map(rate => ({
         name: rate.name,
@@ -163,7 +165,7 @@ export class MarketCommands {
         const status = analysis && statusLabel[analysis.status];
         return `${index + 1}. ${label(itemLabel(item), 115)} · ${label(item.source, 60)} · ${price}` +
           (status ? ` · ${status}` : "");
-      }).join("\n") + "\n\nUse `!poe select <number>` within five minutes.",
+      }).join("\n") + `\n\nUse \`!poe select <number>\` within five minutes.\n${marketDataLink}`,
       footer: { text: this.context(catalog.league, now) },
     }] }];
   }
@@ -195,12 +197,13 @@ export class MarketCommands {
     if (command === "top") {
       const result = this.analytics.top(matches, topLimit, now);
       if (!result) return noLeague();
+      const rows = result.entries.map(({ item, price }, i) =>
+        `${i + 1}. ${label(itemLabel(item), 100)} · **${amount(price, "divine")}**`,
+      ).join("\n") || "No fresh Div prices in this category.";
       return [{ embeds: [{
         title: `Top ${title} by price`,
         color,
-        description: result.entries.map(({ item, price }, i) =>
-          `${i + 1}. ${label(itemLabel(item), 100)} · **${amount(price, "divine")}**`,
-        ).join("\n") || "No fresh Div prices in this category.",
+        description: `${rows}\n\n${marketDataLink}`,
         footer: { text: this.context(result.league, now) },
       }] }];
     }
@@ -218,7 +221,7 @@ export class MarketCommands {
         messages.push({ embeds: [{
           title: `${title} · 24h ${direction}${pages > 1 ? ` (${page + 1}/${pages})` : ""}`,
           color,
-          description,
+          description: `${description}\n\n${marketDataLink}`,
           footer: { text: this.context(result.league, now) },
         }] });
       }

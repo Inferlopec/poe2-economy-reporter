@@ -61,7 +61,13 @@ docker compose -f compose.market.yaml exec market node dist/cli.js market-status
 
 The published image is the default. To build from source, use `-f compose.market.yaml -f compose.market.build.yaml`.
 
-Locally, use `npm run build` and `node dist/cli.js collect`; add `--once` for one pass. `market-status` reports the league, Warmup phase, coverage, source health, delivery and cleanup state, Chase, SQLite allocation, WAL size, and attachment diagnostics. `market-status --health` checks the database for the container healthcheck. See the [poe.ninja contract](docs/integrations/POE_NINJA.md) for coverage and source limitations.
+Locally, use `npm run build` and `node dist/cli.js collect`; add `--once` for one pass. `market-status` reports the league, Warmup phase, coverage, source health, delivery and cleanup state, Chase, SQLite allocation, WAL size, attachment diagnostics, and bounded poe.ninja request diagnostics. `market-status --health` checks the database for the container healthcheck. If poe.ninja returns HTTP 403, stop the collector, resolve the access issue, then use `market-status --clear-provider-block` on the same database before restarting. See the [poe.ninja contract](docs/integrations/POE_NINJA.md) for coverage and source limitations.
+
+## Third-party Data & API Usage
+
+This is an independent, self-hosted application intended primarily for personal, non-commercial use. It is not affiliated with poe.ninja or Grinding Gear Games. It reads documented public poe.ninja economy endpoints, observes cache and rate-limit responses, and stores current-league market history in the operator's local SQLite database. Generated reports and command replies are sent to the Fluxer community configured by the operator. The application does not provide a public market-data API or distribute accumulated market databases.
+
+Public endpoint documentation and the [poe.ninja Terms of Service](https://poe.ninja/terms/) describe different aspects of API access and material use. The project does not treat public endpoint access or personal use as an unrestricted right to retain, display, redistribute, or commercially use provider data. Review the [poe.ninja API reference](https://poe.ninja/docs/api) and Terms, and follow all applicable third-party policies. The operator is responsible for that review and compliance. See the [project's detailed provider notes](docs/integrations/POE_NINJA.md).
 
 ## Project documentation
 

@@ -5,15 +5,16 @@ import { VERSION } from "../version.js";
 import type {
   League, MarketItem, MarketLine, MarketOverview, MarketSource, ResponseMetadata,
 } from "./model.js";
+import {
+  CollectionWindowClosed, cooldownFallbackMs, ProviderPaused, requestSpacingEnds, requestTimeoutMs, retryBackoffMs,
+} from "./request-policy.js";
+import type { ProviderRequestJournal, ProviderState, ProviderStop } from "./request-policy.js";
 import { includeItem, mechanicMembership, publicationGroup } from "./taxonomy.js";
 
 const origin = "https://poe.ninja";
 const base = `${origin}/poe2/api/economy/`;
 const userAgent = `PoE2EconomyReporter/${VERSION} (+https://github.com/Inferlopec/poe2-economy-reporter)`;
-const requestTimeout = 20_000;
 const maxBodyBytes = 16 * 1024 * 1024;
-const minimumRateLimitDelay = 60_000;
-const retryBackoff = 1000;
 
 const text = (value: unknown) =>
   typeof value === "string" && value.trim() ? value : null;
@@ -167,18 +168,21 @@ function dateHeader(value: string | null): number | null {
 
 function cacheMetadata(headers: Headers, now: number) {
   const cacheAgeSeconds = integerHeader(headers.get("age"));
-  const maxAge = integerHeader(
-    /(?:^|,)\s*max-age=(\d+)(?:\s*,|$)/i.exec(headers.get("cache-control") ?? "")?.[1] ?? null,
-  );
+  const cacheControl = headers.get("cache-control") ?? "";
+  const maxAgeDirective = /(?:^|,)\s*max-age\s*=\s*(?:"(\d+)"|(\d+))\s*(?:,|$)/i.exec(cacheControl);
+  const maxAge = integerHeader(maxAgeDirective?.[1] ?? maxAgeDirective?.[2] ?? null);
+  const discardValidator = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(cacheControl);
+  const revalidate = discardValidator || /(?:^|,)\s*no-cache\s*(?:=|,|$)/i.test(cacheControl);
   const stale = /^(STALE|UPDATING)$/i.test(headers.get("cf-cache-status") ?? "") ||
     /(?:^|,)\s*11[01]\s/.test(headers.get("warning") ?? "") ||
     (cacheAgeSeconds !== null && maxAge !== null && cacheAgeSeconds > maxAge);
   const metadata: ResponseMetadata = {
-    etag: headers.get("etag"),
+    etag: discardValidator ? null : headers.get("etag"),
+    discardValidator,
     httpDate: dateHeader(headers.get("date")),
     cacheAgeSeconds,
-    nextRequestAt: !stale && maxAge !== null && maxAge > (cacheAgeSeconds ?? 0)
-      ? now + (maxAge - (cacheAgeSeconds ?? 0)) * 1000 : null,
+    nextRequestAt: revalidate ? now : !stale && maxAge !== null
+      ? now + Math.max(0, maxAge - (cacheAgeSeconds ?? 0)) * 1000 : null,
   };
   return { stale, metadata };
 }
@@ -186,10 +190,16 @@ function cacheMetadata(headers: Headers, now: number) {
 function retryDeadline(response: Response, now: number): number | null {
   const raw = response.headers.get("retry-after");
   const seconds = integerHeader(raw);
-  const advised = seconds === null ? dateHeader(raw) : now + seconds * 1000;
-  if (response.status === 429)
-    return Math.max(now + minimumRateLimitDelay, advised ?? now);
-  return advised;
+  if (seconds !== null) {
+    const deadline = now + seconds * 1000;
+    return Number.isSafeInteger(deadline) && deadline <= 8.64e15 ? deadline : null;
+  }
+  if (!raw) return null;
+  // Accept IMF-fixdate and both obsolete HTTP-date profiles.
+  const httpDate = /^(?:[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]+, \d{2}-[A-Za-z]{3}-\d{2} \d{2}:\d{2}:\d{2} GMT|[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/;
+  if (!httpDate.test(raw)) return null;
+  // The asctime variant omits the zone but HTTP dates always use GMT.
+  return dateHeader(raw.endsWith("GMT") ? raw : `${raw} GMT`);
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -219,52 +229,91 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 export class PoeNinja {
+  private queue = Promise.resolve();
+  private state: ProviderState = {lastRequestAt: null, stop: null};
+
   constructor(
     private readonly net: typeof fetch = fetch,
     private readonly clock: () => number = Date.now,
     private readonly pause = sleep,
+    private readonly journal?: ProviderRequestJournal,
   ) {}
 
-  discover(etag: string | null, signal: AbortSignal) {
-    return this.request(base + "leagues", etag, validateLeagueList, signal);
+  discover(etag: string | null, signal: AbortSignal, before = Infinity) {
+    return this.enqueue(() => this.request(base + "leagues", "leagues", etag, validateLeagueList, signal, before));
   }
 
-  overview(league: League, source: MarketSource, etag: string | null, signal: AbortSignal) {
+  overview(league: League, source: MarketSource, etag: string | null, signal: AbortSignal, before = Infinity) {
     const path = source.family === "stash" ? "stash/current/item" : "exchange/current";
     const query = new URLSearchParams({ league: league.id, type: source.type });
-    return this.request(`${base}${path}/overview?${query}`, etag,
-      (raw) => normalizeOverview(raw, source), signal);
+    return this.enqueue(() => this.request(`${base}${path}/overview?${query}`, source.type, etag,
+      (raw) => normalizeOverview(raw, source), signal, before));
+  }
+
+  private enqueue<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(run);
+    this.queue = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private async waitUntil(at: number, before: number, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (at >= before || this.clock() >= before) throw new CollectionWindowClosed();
+    while (at > this.clock()) await this.pause(at - this.clock(), undefined, {signal});
+    signal.throwIfAborted();
+    if (this.clock() >= before) throw new CollectionWindowClosed();
   }
 
   private async request<T>(
-    url: string, etag: string | null, parse: (raw: unknown) => T, signal: AbortSignal,
+    url: string, endpoint: string, etag: string | null, parse: (raw: unknown) => T,
+    signal: AbortSignal, before: number,
   ): Promise<ProviderResponse<T>> {
     const headers = { "User-Agent": userAgent, ...(etag ? { "If-None-Match": etag } : {}) };
+    let retryAt = 0;
     for (let attempt = 0; ; attempt++) {
-      signal.throwIfAborted();
-      const timeout = AbortSignal.timeout(requestTimeout);
+      const current = this.journal?.providerState() ?? this.state;
+      if (current.stop && (current.stop.status === 403 || current.stop.retryAt > this.clock()))
+        throw new ProviderPaused(current.stop);
+      await this.waitUntil(Math.max(retryAt, requestSpacingEnds(current.lastRequestAt)), before, signal);
+      const startedAt = this.clock();
+      const requestId = this.journal?.beginProviderRequest(startedAt, attempt > 0);
+      this.state.lastRequestAt = startedAt;
+      const timeout = AbortSignal.timeout(requestTimeoutMs);
       let response: Response;
       try {
         response = await this.net(url, {
-          headers,
-          signal: AbortSignal.any([signal, timeout]),
+          headers, redirect: "manual", signal: AbortSignal.any([signal, timeout]),
         });
       } catch (error) {
+        if (requestId !== undefined) this.journal?.finishProviderRequest(requestId, null);
         signal.throwIfAborted();
         if (attempt === 0) {
-          await this.pause(retryBackoff, undefined, { signal });
+          retryAt = this.clock() + retryBackoffMs;
           continue;
         }
         throw new SourceError(error instanceof Error && error.name === "TimeoutError"
           ? "Provider request timed out" : "Provider connection failed");
       }
 
+      const receivedAt = this.clock();
+      const advised = retryDeadline(response, receivedAt);
+      const stop: ProviderStop | undefined = response.status === 403
+        ? {status: 403, endpoint, receivedAt, retryAt: null}
+        : response.status === 429
+          ? {status: 429, endpoint, receivedAt, retryAt: Math.max(receivedAt, advised ?? receivedAt + cooldownFallbackMs)}
+          : undefined;
+      if (requestId !== undefined) this.journal?.finishProviderRequest(requestId, response.status, stop);
+      if (stop) {
+        this.state.stop = stop;
+        await response.body?.cancel().catch(() => {});
+        throw new ProviderPaused(stop);
+      }
       if (response.url && new URL(response.url).origin !== origin) {
         await response.body?.cancel().catch(() => {});
         throw new SourceError("Unexpected provider response origin");
       }
       if (response.status === 304 || response.status === 200) {
-        const { stale, metadata } = cacheMetadata(response.headers, this.clock());
+        const { stale, metadata } = cacheMetadata(response.headers, receivedAt);
         if (stale || response.status === 304) {
           await response.body?.cancel().catch(() => {});
           if (stale) return { status: "stale", metadata };
@@ -277,7 +326,7 @@ export class PoeNinja {
           signal.throwIfAborted();
           if (timeout.aborted) {
             if (attempt === 0) {
-              await this.pause(retryBackoff, undefined, { signal });
+              retryAt = this.clock() + retryBackoffMs;
               continue;
             }
             throw new SourceError("Provider response timed out");
@@ -289,12 +338,11 @@ export class PoeNinja {
       }
 
       await response.body?.cancel().catch(() => {});
-      const retryAt = retryDeadline(response, this.clock());
-      if (attempt === 0 && response.status >= 500 && retryAt === null) {
-        await this.pause(retryBackoff, undefined, { signal });
+      if (attempt === 0 && response.status >= 500 && advised === null) {
+        retryAt = this.clock() + retryBackoffMs;
         continue;
       }
-      throw new SourceError(`HTTP ${response.status}`, retryAt);
+      throw new SourceError(`HTTP ${response.status}`, advised);
     }
   }
 }

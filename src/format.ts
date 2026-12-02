@@ -1,3 +1,4 @@
+import { marketDataLink } from "./market-data/attribution.js";
 import type { Config } from "./config.js";
 import {
   baseline,
@@ -242,7 +243,7 @@ export function report(
     {
       title: `📊 PoE2 Economy — ${h.league}`,
       color: "#64748B",
-      description: `**24h market report**  \nObserved at: ${time}  \n[Source: poe.ninja](https://poe.ninja/poe2/economy)${omissions(c) ? `\n⚠️ ${omissions(c)}` : ""}${complete(h, c, now) ? "" : "\n⚠️ STALE / INCOMPLETE — preview only"}`,
+      description: `**24h market report**  \nObserved at: ${time}  \n${marketDataLink}${omissions(c) ? `\n⚠️ ${omissions(c)}` : ""}${complete(h, c, now) ? "" : "\n⚠️ STALE / INCOMPLETE — preview only"}`,
     },
     currencyCard(h, c, now),
   ];

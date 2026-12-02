@@ -1,6 +1,6 @@
 # Chase projection lifecycle
 
-SQLite schema v4 adds the watchlist and the active and retired projection state. The existing Fluxer journal holds the bot-owned message IDs for cards and the index. The watchlist is authoritative and writes are transactional, including the cap, duplicate checks, removal, and the Chase portion of a verified league rollover. Removing an entry retires its projection for cleanup and gives a subsequent add a new identity.
+At M6, SQLite schema v4 added the watchlist and active and retired projection state. The current schema is v7; this history explains when Chase persistence entered the database. The existing Fluxer journal holds the bot-owned message IDs for cards and the index. The watchlist is authoritative and writes are transactional, including the cap, duplicate checks, removal, and the Chase portion of a verified league rollover. Removing an entry retires its projection for cleanup and gives a subsequent add a new identity.
 
 The Chase worker is independent of collection. It wakes after collection, on membership changes, and on a bounded retry timer while work remains unresolved. It has one reconciliation pass in flight. The collector can complete and proceed to the next hourly cycle during a Fluxer outage.
 

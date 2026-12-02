@@ -277,14 +277,14 @@ test("schema v2 upgrades without changing existing ownership rows", async () => 
     removeAlertTables(previous);
     previous.exec(`DROP INDEX chase_active_slot; DROP INDEX chase_retired_order;
       DROP TABLE chase_cleanup_cursor; DROP TABLE chase_projections; DROP TABLE chase_entries;
-      DROP TABLE daily_run; PRAGMA user_version = 2;`);
+      DROP TABLE daily_run; DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 2;`);
     previous.close();
     store = new MarketStore(path, true);
     assert.equal(store.status().daily, null);
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 6);
+      assert.equal(store.status().schemaVersion, 7);
       assert.equal(store.delivery.get(target.instance, bot, "help/100/120")?.state, "pending");
       assert.equal(store.daily.latest(), null);
     } finally { store.close(); }

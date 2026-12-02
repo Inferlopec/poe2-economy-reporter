@@ -1,3 +1,4 @@
+import { marketDataLink } from "../market-data/attribution.js";
 import { validateMessage, withMarker } from "../fluxer/message.js";
 import type { Message, RichEmbed } from "../fluxer/message.js";
 import { display, formatTime } from "../market-analytics/display.js";
@@ -49,7 +50,7 @@ function priceAlert(signal: AlertSignal, league: CurrentLeague, options: FormatO
       {name: "Reference observation", value: date(reference.at), inline: true},
       ...(link ? [{name: "Chase", value: `[Open tracked card](${link})`, inline: true}] : []),
     ],
-    footer: {text: `poe.ninja · ${observed} ${date(current.at)}`},
+    footer: {text: `${observed} ${date(current.at)}`},
   };
 }
 
@@ -61,6 +62,7 @@ export function buildPriceAlertMessage(
   const included: AlertSignal[] = [];
   for (const signal of signals) {
     const embed = priceAlert(signal, league, options, links.get(signal.key));
+    if (!embeds.length) embed.description += `\n${marketDataLink}`;
     try {
       validateMessage(withMarker({embeds: [...embeds, embed]}, "Reporter delivery " + "0".repeat(32)));
     } catch (error) {

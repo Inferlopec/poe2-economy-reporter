@@ -70,6 +70,7 @@ export type ActivityKind = "turnover" | "listings";
 
 export interface ResponseMetadata {
   etag: string | null;
+  discardValidator?: boolean;
   httpDate: number | null;
   cacheAgeSeconds: number | null;
   nextRequestAt: number | null;

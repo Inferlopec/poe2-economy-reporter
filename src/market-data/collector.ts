@@ -1,9 +1,11 @@
+import { HOUR } from "../model.js";
 import type {
   CurrentLeague, HealthStatus, MarketSource, ResponseMetadata, SourceHealth,
 } from "./model.js";
-import { marketSources } from "./model.js";
+import { marketHour, marketSources } from "./model.js";
 import { overviewFingerprint, SourceError } from "./provider.js";
 import type { PoeNinja, ProviderResponse } from "./provider.js";
+import { CollectionWindowClosed, ProviderPaused, requestSpacingEnds } from "./request-policy.js";
 import type { MarketStore } from "./store.js";
 
 export { marketHour } from "./model.js";
@@ -25,10 +27,12 @@ async function evaluate<T>(
   signal: AbortSignal,
   previous: SourceHealth | null,
   fingerprintOf: (result: T) => string,
+  withinWindow: () => boolean,
 ): Promise<{ update: PollUpdate; value: T | null } | null> {
   try {
     const result = await request;
     if (signal.aborted) return null;
+    if (!withinWindow()) throw new CollectionWindowClosed();
     if (result.status === "ok") {
       const fingerprint = fingerprintOf(result.value);
       return { value: result.value, update: {
@@ -43,6 +47,7 @@ async function evaluate<T>(
   } catch (error) {
     if (signal.aborted) return null;
     if (!(error instanceof SourceError)) throw error;
+    if (!withinWindow()) throw new CollectionWindowClosed();
     return { value: null, update: {
       status: "unavailable", error: error.message, retryAt: error.retryAt,
     } };
@@ -55,18 +60,21 @@ function poll(
 ): SourceHealth {
   const success = update.status === "changed" || update.status === "unchanged";
   const metadata = update.metadata;
+  const previousEtag = previous?.etag ?? null;
+  const etag = metadata?.discardValidator ? null
+    : !success ? previousEtag
+    : metadata?.etag ?? (update.fingerprint === undefined ? previousEtag : null);
   return {
     endpoint, family, hour, checkedAt,
     status: update.status,
     lastSuccessAt: success ? checkedAt : previous?.lastSuccessAt ?? null,
     lastChangedAt: update.status === "changed" ? checkedAt : previous?.lastChangedAt ?? null,
     fingerprint: update.fingerprint ?? previous?.fingerprint ?? null,
-    etag: success && update.fingerprint !== undefined
-      ? metadata?.etag ?? null
-      : previous?.etag ?? null,
+    etag,
     httpDate: metadata?.httpDate ?? null,
     cacheAgeSeconds: metadata?.cacheAgeSeconds ?? null,
-    nextRequestAt: update.retryAt ?? metadata?.nextRequestAt ?? null,
+    nextRequestAt: update.retryAt ?? metadata?.nextRequestAt ??
+      (success && update.fingerprint === undefined ? previous?.nextRequestAt ?? null : null),
     error: update.error ?? null,
   };
 }
@@ -82,7 +90,21 @@ export class MarketCollector {
     private readonly leagueChanged?: () => void,
   ) {}
 
-  async collect(hour: number, signal: AbortSignal): Promise<void> {
+  async collect(hour: number, signal: AbortSignal): Promise<"complete" | "paused" | "window_closed"> {
+    try {
+      await this.collectWindow(hour, signal);
+      return "complete";
+    } catch (error) {
+      if (error instanceof CollectionWindowClosed) return "window_closed";
+      if (!(error instanceof ProviderPaused)) throw error;
+      this.log({component: "market-data", event: "provider_paused", ...error.stop});
+      return "paused";
+    }
+  }
+
+  private async collectWindow(hour: number, signal: AbortSignal): Promise<void> {
+    const before = (hour + 1) * HOUR;
+    if (this.clock() >= before) throw new CollectionWindowClosed();
     const current = this.store.currentLeague();
     let previous = current;
     if (current) {
@@ -92,13 +114,14 @@ export class MarketCollector {
         previous = { ...current, startAt };
       }
     }
-    const league = await this.discover(previous, hour, signal);
+    const league = await this.discover(previous, hour, before, signal);
     if (!league || signal.aborted) return;
 
     const results: Partial<Record<HealthStatus, number>> = {};
     for (const source of this.sources) {
       if (signal.aborted) return;
-      const status = await this.collectSource(league, source, hour, signal);
+      if (this.clock() >= before) throw new CollectionWindowClosed();
+      const status = await this.collectSource(league, source, hour, before, signal);
       if (status) results[status] = (results[status] ?? 0) + 1;
     }
     this.log({ component: "market-data", league: league.id, hour, results });
@@ -113,11 +136,11 @@ export class MarketCollector {
         family: health.family, hour: health.hour, status: health.status, previousStatus: previous.status });
   }
 
-  private async discover(known: CurrentLeague | null, hour: number, signal: AbortSignal) {
+  private async discover(known: CurrentLeague | null, hour: number, before: number, signal: AbortSignal) {
     const previous = this.store.sourceHealth("leagues", "discovery");
     if (!due(previous, hour, this.clock()) || signal.aborted) return known;
-    const result = await evaluate(this.provider.discover(previous?.etag ?? null, signal),
-      signal, previous, ({ id, name }) => JSON.stringify([id, name]));
+    const result = await evaluate(this.provider.discover(previous?.etag ?? null, signal, before),
+      signal, previous, ({ id, name }) => JSON.stringify([id, name]), () => this.clock() < before);
     if (!result) return known;
 
     const selected = result.value;
@@ -138,12 +161,12 @@ export class MarketCollector {
   }
 
   private async collectSource(
-    league: CurrentLeague, source: MarketSource, hour: number, signal: AbortSignal,
+    league: CurrentLeague, source: MarketSource, hour: number, before: number, signal: AbortSignal,
   ): Promise<HealthStatus | null> {
     const previous = this.store.sourceHealth(source.type, source.family);
     if (!due(previous, hour, this.clock())) return null;
-    const result = await evaluate(this.provider.overview(league, source, previous?.etag ?? null, signal),
-      signal, previous, overviewFingerprint);
+    const result = await evaluate(this.provider.overview(league, source, previous?.etag ?? null, signal, before),
+      signal, previous, overviewFingerprint, () => this.clock() < before);
     if (!result) return null;
 
     const health = poll(source.type, source.family, hour, this.clock(), previous, result.update);
@@ -151,4 +174,20 @@ export class MarketCollector {
     this.reportHealth(health, previous, league);
     return health.status;
   }
+}
+
+
+export function nextEligibleCollectionAt(store: MarketStore, sources: readonly MarketSource[], now: number): number | null {
+  const {lastRequestAt, stop} = store.providerState();
+  if (stop?.status === 403) return null;
+  const earliest = Math.max(now, stop?.retryAt ?? 0, requestSpacingEnds(lastRequestAt));
+  const discovery = store.sourceHealth("leagues", "discovery");
+  const polls = store.currentLeague()
+    ? [discovery, ...sources.map(source => store.sourceHealth(source.type, source.family))]
+    : [discovery];
+  return Math.min(...polls.map(poll => {
+    if (due(poll, marketHour(earliest), earliest)) return earliest;
+    return Math.max((marketHour(earliest) + 1) * HOUR, ((poll?.hour ?? -1) + 1) * HOUR,
+      Math.ceil((poll?.nextRequestAt ?? 0) / HOUR) * HOUR);
+  }));
 }

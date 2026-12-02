@@ -1,3 +1,4 @@
+import { marketDataAttribution } from "../market-data/attribution.js";
 import { deflateSync } from "node:zlib";
 import { HOUR } from "../model.js";
 import { marketHour } from "../market-data/model.js";
@@ -221,6 +222,7 @@ export function renderMarketChart(history: PriceHistory, timezone: string, color
     raster.fillRect(PLOT.left + 1, 274 + header, 15, 13, colors.gap);
     raster.text("Gap in data", PLOT.left + 25, 287 + header, colors.muted);
   }
+  raster.text(marketDataAttribution, PLOT.right, 287 + header, colors.muted, "right");
   let segment = 0;
   let previousHour = marketHour(firstAt);
   const points = valid.map(({ at, price }) => {
@@ -246,6 +248,6 @@ export function renderMarketChart(history: PriceHistory, timezone: string, color
   return {
     filename: "market-history.png",
     bytes: raster.png(),
-    description: `${title ? `${title} — ` : ""}${history.quote === "divine" ? "Divine Orb" : "Exalted Orb"} price chart, ${valid.length} observations, available ${coverage}. Gaps are shown without connecting prices.`,
+    description: `${title ? `${title} — ` : ""}${history.quote === "divine" ? "Divine Orb" : "Exalted Orb"} price chart, ${valid.length} observations, available ${coverage}. Gaps are shown without connecting prices. ${marketDataAttribution}.`,
   };
 }

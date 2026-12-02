@@ -54,13 +54,26 @@ Show current exchange rate, 24h and 7d change; never exclude these six from disp
 
 ### 2.3 Source contracts and integrity
 
-- Fetch market data hourly. Use bounded timeouts, retries/backoff and source-specific error handling. A Fluxer outage must not prevent collection or persistence.
+- Fetch market data in UTC-hour collection windows. Use the provider-wide pacing, retry, timeout, 429 cooldown and 403 blocked-state safeguards in section 2.4. A Fluxer outage must not prevent collection or persistence.
 - Normalize stable source identity, league, variant, name, category, price, price denomination, optional icon and source URL, observation timestamp, source/fetch timestamps and activity metric. Validate types and units before storing or comparing.
 - Expected exchange-market activity field: `volumePrimaryValue` (money turnover in the source primary currency); expected item-market activity field: `listingCount` (number of listings). These are working assumptions from the discussion, not verified contracts for every endpoint. Confirm the currency, aggregation window, availability and scope. Convert to Div only if a trustworthy rate is available. Do not label turnover as number of transactions or listings as sales/demand. Do not assume turnover is daily or hourly without evidence.
 - Store the metric kind, unit and raw value as appropriate. Display `Trade Volume` in Div for confirmed exchange-market turnover, `Listings` as a count for unique items. Show `N/A` if unavailable; no fabricated zero. Do not mix these units in a single activity ranking.
 - Source failures or invalid/incomplete payloads must not be interpreted as item disappearance, a zero price, a reset of turnover, or a new league. Only a successful authoritative observation can establish unavailability.
 - Source-defined variant IDs and URLs must be validated. Use a stable composite identity if provider IDs are not globally unique; names alone are not sufficient. No cross-variant or cross-league joins.
 - Use UTC internally, with timezone-aware display/scheduling in `Europe/Riga`. Distinguish observation time from fetch time and from message update time. Repeated fetches of an unchanged stale source must not count as new market observations for alerts.
+
+### 2.4 poe.ninja request policy and local history
+
+Use only the documented public poe.ninja economy endpoints described in the [integration contract](integrations/POE_NINJA.md). Apply the following project safeguards across league discovery and every configured overview request:
+
+- Collection is organized into UTC-hour windows. Request starts are serial, with at most one request in flight and at least two seconds between starts across all endpoints. On process startup, wait a uniformly selected 0–60 seconds before collection.
+- A request has a 20-second timeout. Retry one transient connection or server failure once after five seconds, subject to the same global request spacing and active collection window.
+- On HTTP 429, stop the current provider collection cycle, honor a valid `Retry-After` delta-seconds or HTTP-date, or use a five-minute fallback. Persist the provider-wide cooldown so a restart cannot bypass it; resume only when eligible and do not duplicate completed source polls or ingest a response outside its UTC-hour window.
+- On HTTP 403, stop all poe.ninja requests and persist a blocked state across restarts. Do not retry around or bypass the restriction. An operator must stop the collector, explicitly clear the block with `market-status --clear-provider-block` on the same database, then start it again.
+- These numbers are application safeguards, not numerical limits published by poe.ninja. A provider response may impose a longer wait. Keep conditional caching (`ETag` / `If-None-Match`) and obey `Cache-Control`, `Age`, and valid HTTP 304 responses; do not add cache-busting parameters or headers.
+- Cache permission and HTTP cache lifetime govern revalidation behavior. They do not establish the terms for retaining historical market observations. Keep history local to the current league; do not add a public market-data API or database/history distribution feature without reviewing the applicable provider terms.
+
+Expose provider request counts, response classes, retries, cooldown/blocked state and the next eligible collection time through `market-status`. Retain only bounded diagnostic counters and metadata, not full HTTP bodies. Market, Chase, Daily and Alerts consume locally collected data and must not trigger upstream polling in response to user activity.
 
 ## 3. Persistence and league lifecycle
 

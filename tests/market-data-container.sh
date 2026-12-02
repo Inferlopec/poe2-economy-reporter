@@ -20,6 +20,11 @@ import { MarketStore } from "/app/dist/market-data/store.js";
 
 const path = "/app/data/market.sqlite";
 const seeded = existsSync(path);
+// Keep the smoke on one UTC-hour window regardless of the CI job's launch time.
+const realNow = Date.now;
+const offset = 60_000 - realNow() % 3_600_000;
+Date.now = () => realNow() + offset;
+Math.random = () => 0;
 const read = (name) => JSON.parse(readFileSync(`/tmp/${name}.json`, "utf8"));
 globalThis.fetch = async (rawUrl) => {
   assert.equal(seeded, false, "restart verification must be read-only");

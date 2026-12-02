@@ -38,6 +38,7 @@ Read the relevant specification and roadmap sections before implementation. If r
 
 - Verify poe.ninja fields, identity, coverage, and league semantics against primary documentation and sanitized real fixtures. Partial source failure must not invalidate healthy sources.
 - Use one Fluxer bot through REST and Gateway; no webhooks or separate retention bot. Verify installed-server behavior, use least permissions, honor rate limits, suppress mentions, and distinguish confirmed absence from access or network errors.
+- For poe.ninja, use documented public economy endpoints only. Do not bypass cache behavior or access restrictions, add user-triggered polling, or increase request frequency/concurrency without reviewing provider policies. Keep unnecessary captured responses out of the repository; do not add public database exports or data redistribution without reviewing applicable terms. See [the poe.ninja integration contract](docs/integrations/POE_NINJA.md).
 - A mock cannot establish installed-server permissions, undocumented API behavior, or physical attachment reclamation. Use authorized disposable resources for live checks; never run destructive or load-heavy checks against production storage or channels.
 
 ## Development workflow
@@ -47,6 +48,7 @@ Read the relevant specification and roadmap sections before implementation. If r
 3. Add or update focused tests with behavior changes. Prefer fixtures, fake clocks, temporary databases, and mock transports; live checks are explicit integration work.
 4. Run relevant tests, typecheck, build, and lint when configured. Inspect the diff and report actual results, assumptions, and limitations. Do not weaken tests to pass.
 5. Do not create commits, tags, releases, publish images, or deploy without explicit authorization.
+6. When documentation changes, keep it aligned with implementation and run `npm run check:docs` to validate repository-relative Markdown links and headings offline.
 
 ## Documentation rules
 

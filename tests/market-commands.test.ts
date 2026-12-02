@@ -46,6 +46,7 @@ test("cheap items, listing counts, unavailable quotes and missing history stay q
   assert.deepEqual(card.fields[1], { name: "Trade Volume", value: "3 Div", inline: true });
   assert.equal(cheap.files[0].filename, "market-history.png");
   assert.equal(card.image.url, "attachment://market-history.png");
+  assert.match(cheap.files[0].description, /Market data: poe\.ninja/);
   assert.match(card.fields[6].value, /20 observations/);
   const [unpriced] = run("!poe price Unpriced Rune");
   assert.equal(unpriced.files, undefined);
@@ -54,7 +55,7 @@ test("cheap items, listing counts, unavailable quotes and missing history stay q
 
   const [listing] = run("!poe price Example Bow (Two Sockets, Uncorrupted)");
   assert.match(listing.embeds[0].description, /Low listing count behind this estimate/);
-  assert.match(listing.embeds[0].description, /poe.ninja PoE2 economy overview/);
+  assert.match(listing.embeds[0].description, /\[Market data: poe\.ninja\]\(https:\/\/poe\.ninja\/poe2\/economy\)/);
   assert.equal(listing.embeds[0].url, undefined);
   assert.equal(listing.embeds[0].thumbnail, undefined);
   assert.deepEqual(listing.embeds[0].fields[1], { name: "Listings", value: "4", inline: true });
@@ -135,7 +136,7 @@ test("movers paginate large configured results without filling or dropping rows"
   const [first, second, empty] = run("!poe movers runes", {...request, now: recent}).map(message => message.embeds[0]);
   assert.match(first.title, /Gainers \(1\/2\)/);
   assert.match(second.title, /Gainers \(2\/2\)/);
-  assert.equal(first.description.split("\n").length, 16);
-  assert.equal(second.description.split("\n").length, 6);
+  assert.equal(first.description.split("\n").filter(line => /^\d+\./.test(line)).length, 16);
+  assert.equal(second.description.split("\n").filter(line => /^\d+\./.test(line)).length, 6);
   assert.match(empty.description, /No eligible moves/);
 });

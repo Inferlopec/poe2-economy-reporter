@@ -356,7 +356,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
     old.exec(`DROP INDEX chase_active_slot; DROP INDEX chase_retired_order;
       DROP TABLE chase_cleanup_cursor; DROP TABLE chase_projections; DROP TABLE chase_entries;
       DROP TABLE daily_run; DROP TABLE fluxer_delivery;
-      PRAGMA user_version = 1;
+      DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 1;
       INSERT INTO current_league (singleton, id, name, generation, selectedAt) VALUES (1, 'Old', 'Old', 1, ${now});`);
     old.close();
     store = new MarketStore(path, true);
@@ -369,7 +369,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
       assert.equal(store.delivery.get(api, bot, "missing"), null);
     } finally { store.close(); }
     const db = new DatabaseSync(path, {readOnly: true});
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 6);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 7);
     db.close();
   } finally {
     await rm(dir, {recursive: true, force: true});
@@ -461,10 +461,12 @@ test("market collection persists while Fluxer REST is unavailable", async () => 
   const outageStarted = new Promise<void>(resolve => { rejectedFluxer = resolve; });
   const rest = new FluxerRest(api, token, {wait: async () => {}, fetch: async () =>
     response({code: "SERVICE_UNAVAILABLE", message: token}, 503)});
+  let providerNow = now;
   const collector = new MarketCollector(store, new PoeNinja(async raw => {
     const url = new URL(String(raw));
     return response(url.pathname.endsWith("/leagues") ? leagues : currency);
-  }, () => now), new Map(), markets.sources.filter(source => source.type === "Currency"), () => now, () => {});
+  }, () => providerNow, async delay => { providerNow += delay; }), new Map(),
+  markets.sources.filter(source => source.type === "Currency"), () => providerNow, () => {});
   try {
     await runServices(controller, async () => {
       await outageStarted;

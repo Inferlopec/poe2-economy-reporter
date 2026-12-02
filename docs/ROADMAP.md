@@ -1,6 +1,6 @@
 # PoE2 Economy Reporter 0.4.0 — Development Roadmap
 
-Status: M1–M6 complete, M7 implemented with post-deployment verification and calibration, M9 complete, M10 release candidate published, M8 deferred.
+Status: M1–M6 complete, M7 implemented with post-deployment verification and calibration, M9 complete, M10 release candidate published, M11 provider-use safeguards and documentation audit complete, M8 deferred.
 Scope authority: [specification](SPECIFICATION.md). Repository rules: [AGENTS.md](../AGENTS.md).
 
 ## Delivery strategy
@@ -19,6 +19,7 @@ The 0.4.0 release requires M1–M7, M9 and M10, with the live alert follow-up be
 | M8 | [Mechanic Activity](#m8--mechanic-activity) | M1, M2, M7 | Deferred beyond 0.4.0 |
 | M9 | Lifecycle & Retention | M4–M7 | Complete |
 | M10 | Release | M1–M7, M9 | 0.4.0-rc.1 published and installed from GHCR in an isolated test; stable release pending |
+| M11 | [poe.ninja API use and documentation audit](#m11--poeninja-api-use-and-documentation-audit) | M1, M9 | Complete |
 
 Dependencies indicate functional prerequisites, not permission to delay safety-critical behavior. Design idempotency, timestamps, league isolation, configuration validation and message ownership into the first relevant milestone; M9 hardens and integrates their lifecycle behavior rather than introducing them for the first time.
 
@@ -28,6 +29,12 @@ Dependencies indicate functional prerequisites, not permission to delay safety-c
 - M6 delivered a shared variant watchlist with persistent Chase cards, a pinned index, and recovery after outages, message deletion, and league rollover. See the [Chase verification](verification/2026-12-01-chase.md).
 
 See the [changelog](../CHANGELOG.md) for user-visible changes.
+
+## M11 — poe.ninja API use and documentation audit
+
+Apply bounded provider-wide request safeguards, persistent 429 cooldown and 403 operator recovery, bounded request diagnostics, and synthetic test market data. Reconcile repository documentation with the implemented behavior and add deterministic offline internal-link validation. The [poe.ninja integration contract](integrations/POE_NINJA.md) is the canonical home for endpoint use, cache handling, attribution, retention, recovery, and known data-use uncertainties.
+
+Local implementation and documentation checks passed, including container restart and recovery tests. The [M11 verification record](verification/2026-12-02-provider-maintenance.md) covers the evidence and the remaining limits of the external link audit.
 
 ## M7 — Market Alerts
 

@@ -1,9 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { AlertRunner } from "../alerts/runner.js";
 import { ChaseService } from "../chase/service.js";
-import { HOUR } from "../model.js";
 import { runFluxer } from "../fluxer/bot.js";
 import { alertsChannel, chaseChannel, dailyChannel, fluxerConfig, object } from "../fluxer/config.js";
 import { OwnedMessages } from "../fluxer/delivery.js";
@@ -15,9 +13,11 @@ import { currentLeagueWarmup, MarketAnalytics } from "../market-analytics/servic
 import { MarketCommands } from "../market-commands/commands.js";
 import { lock } from "../storage.js";
 import { VERSION } from "../version.js";
-import { MarketCollector, marketHour } from "./collector.js";
+import { MarketCollector, nextEligibleCollectionAt } from "./collector.js";
 import { loadMarketConfig } from "./config.js";
 import { PoeNinja } from "./provider.js";
+import { collectionIntervalMs, requestSpacingMs } from "./request-policy.js";
+import { collectHours } from "./schedule.js";
 import { databaseName, MarketStore } from "./store.js";
 
 async function fileSize(path: string) {
@@ -32,11 +32,29 @@ async function fileSize(path: string) {
 export async function marketCommand(
   command: string, args: string[], output: (text: string) => void,
 ): Promise<void> {
-  const expectedFlag = command === "collect" ? "--once" : "--health";
-  if ((command === "start" && args.length > 0) || args.length > 1 || (args.length === 1 && args[0] !== expectedFlag))
-    throw Error("Usage: start | collect [--once] | market-status [--health]");
+  const flags = command === "collect" ? ["--once"]
+    : command === "market-status" ? ["--health", "--clear-provider-block"] : [];
+  if (args.length > 1 || (args.length === 1 && !flags.includes(args[0]!)))
+    throw Error("Usage: start | collect [--once] | market-status [--health | --clear-provider-block]");
   const dir = process.env.DATA_DIR || join("data", "market");
   const path = join(dir, databaseName);
+  if (args[0] === "--clear-provider-block") {
+    const release = await lock(dir, 5 * 60_000);
+    try {
+      // Check the existing database first so an incorrect DATA_DIR cannot create a new one.
+      const existing = new MarketStore(path, true);
+      existing.close();
+      const store = new MarketStore(path);
+      try {
+        output(JSON.stringify({provider: "poe.ninja", blockCleared: store.clearProviderBlock()}));
+      } finally {
+        store.close();
+      }
+    } finally {
+      await release();
+    }
+    return;
+  }
   if (command === "market-status") {
     const store = new MarketStore(path, true);
     try {
@@ -47,7 +65,16 @@ export async function marketCommand(
       const config = await loadMarketConfig();
       const now = Date.now();
       const status = store.status(now);
+      const {stop} = store.providerState();
       output(JSON.stringify({ version: VERSION, ...status,
+        provider: {
+          name: "poe.ninja", collectionIntervalSeconds: collectionIntervalMs / 1000,
+          maximumConcurrency: 1, minimumRequestSpacingSeconds: requestSpacingMs / 1000,
+          last24Hours: store.providerRequests(now),
+          cooldown: stop?.status === 429 && stop.retryAt > now ? stop : null,
+          blocked: stop?.status === 403 ? stop : null,
+          nextEligibleCollectionAt: nextEligibleCollectionAt(store, config.sources, now),
+        },
         warmup: status.league ? currentLeagueWarmup(status.league, now, config.analytics) : null,
         configuredSources: config.sources,
         retentionConfig: config.retention,
@@ -101,7 +128,7 @@ export async function marketCommand(
         }, log)
         : undefined;
       const market = new MarketCommands(analytics, cardOptions, chase);
-      const collector = new MarketCollector(store, new PoeNinja(), config.leagueStartById,
+      const collector = new MarketCollector(store, new PoeNinja(fetch, Date.now, undefined, store), config.leagueStartById,
         config.sources, Date.now, entry => output(JSON.stringify(entry)), () => {
           chase?.leagueChanged();
           retention?.wake();
@@ -124,7 +151,7 @@ export async function marketCommand(
             return new OwnedMessages(store.delivery, rest, bot, fluxer.guild, alertsDestination);
           }, log, chase?.verifiedCardLink.bind(chase))
         : undefined;
-      await runServices(controller, () => collectHours(collector, args[0] === "--once", controller.signal,
+      await runServices(controller, () => collectHours(store, collector, args[0] === "--once", controller.signal,
         hour => {
           expireReservations();
           chase?.collected(hour);
@@ -144,20 +171,6 @@ export async function marketCommand(
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     await release();
-  }
-}
-
-async function collectHours(
-  collector: MarketCollector, once: boolean, signal: AbortSignal, completed: (hour: number) => void,
-) {
-  while (!signal.aborted) {
-    const hour = marketHour(Date.now());
-    await collector.collect(hour, signal);
-    if (once || signal.aborted) break;
-    completed(hour);
-    await sleep(Math.max(0, (hour + 1) * HOUR - Date.now()), undefined, {signal}).catch(error => {
-      if (!signal.aborted) throw error;
-    });
   }
 }
 

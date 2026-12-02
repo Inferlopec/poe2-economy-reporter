@@ -10,11 +10,13 @@ import { positive } from "../model.js";
 import type {
   ActivityKind, CurrentLeague, League, MarketItem, MarketOverview, MarketSource, SourceHealth,
 } from "./model.js";
+import { diagnosticsWindowMs } from "./request-policy.js";
+import type { ProviderRequestJournal, ProviderState, ProviderStop } from "./request-policy.js";
 import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
-const schemaVersion = 6;
+const schemaVersion = 7;
 const busyTimeoutMs = 5_000;
 const schema = `
   CREATE TABLE current_league (
@@ -94,6 +96,26 @@ const schema = `
   CREATE INDEX observations_by_sample ON observations(sampleId);
 `;
 
+const providerSchema = `
+  CREATE TABLE provider_state (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    lastRequestAt INTEGER,
+    stopStatus INTEGER CHECK (stopStatus IN (403, 429)),
+    endpoint TEXT,
+    receivedAt INTEGER,
+    retryAt INTEGER
+  ) STRICT;
+  INSERT INTO provider_state (singleton) VALUES (1);
+
+  CREATE TABLE provider_requests (
+    id INTEGER PRIMARY KEY,
+    startedAt INTEGER NOT NULL,
+    retry INTEGER NOT NULL CHECK (retry IN (0, 1)),
+    status INTEGER
+  ) STRICT;
+  CREATE INDEX provider_requests_by_time ON provider_requests(startedAt);
+`;
+
 const currentGeneration = `EXISTS (SELECT 1 FROM current_league WHERE generation = ? AND id = ?)`;
 const catalogFields = `
   key, source, family, sourceId, name, variant, corrupted, category, marketGroup AS "group",
@@ -144,7 +166,7 @@ export interface StoredObservation {
   activityUnit: string | null;
 }
 
-export class MarketStore {
+export class MarketStore implements ProviderRequestJournal {
   private readonly db: DatabaseSync;
   readonly delivery: DeliveryJournal;
   readonly commandCleanup: CommandCleanupStore;
@@ -178,9 +200,12 @@ export class MarketStore {
           if (installed < 3) this.db.exec(dailySchema);
           if (installed < 4) this.db.exec(chaseSchema);
           if (installed < 5) this.db.exec(alertSchema);
-          this.db.exec(commandCleanupSchema);
-          const current = this.currentLeague();
-          new DeliveryJournal(this.db, retention).migrateRetention(current?.generation, current?.selectedAt);
+          if (installed < 6) {
+            this.db.exec(commandCleanupSchema);
+            const current = this.currentLeague();
+            new DeliveryJournal(this.db, retention).migrateRetention(current?.generation, current?.selectedAt);
+          }
+          this.db.exec(providerSchema);
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
       }
@@ -236,6 +261,59 @@ export class MarketStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  providerState(): ProviderState {
+    if (this.installedSchema < 7) return {lastRequestAt: null, stop: null};
+    const row = this.db.prepare(`SELECT lastRequestAt, stopStatus, endpoint, receivedAt, retryAt
+      FROM provider_state WHERE singleton = 1`).get() as unknown as {
+      lastRequestAt: number | null; stopStatus: number | null; endpoint: string;
+      receivedAt: number; retryAt: number;
+    };
+    const {lastRequestAt, stopStatus, endpoint, receivedAt, retryAt} = row;
+    const stop = stopStatus === 403 ? {status: 403 as const, endpoint, receivedAt, retryAt: null}
+      : stopStatus === 429 ? {status: 429 as const, endpoint, receivedAt, retryAt} : null;
+    return {lastRequestAt, stop};
+  }
+
+  pruneProviderRequests(now: number): void {
+    this.db.prepare("DELETE FROM provider_requests WHERE startedAt <= ?").run(now - diagnosticsWindowMs);
+  }
+
+  beginProviderRequest(at: number, retry: boolean): number {
+    return this.transaction(() => {
+      this.pruneProviderRequests(at);
+      this.db.prepare("UPDATE provider_state SET lastRequestAt = ? WHERE singleton = 1").run(at);
+      return Number(this.db.prepare("INSERT INTO provider_requests (startedAt, retry) VALUES (?, ?)")
+        .run(at, Number(retry)).lastInsertRowid);
+    });
+  }
+
+  finishProviderRequest(id: number, status: number | null, stop?: ProviderStop): void {
+    const finish = () => this.db.prepare("UPDATE provider_requests SET status = ? WHERE id = ?").run(status, id);
+    if (!stop) {
+      finish();
+      return;
+    }
+    this.transaction(() => {
+      finish();
+      this.db.prepare(`UPDATE provider_state SET stopStatus = ?, endpoint = ?, receivedAt = ?, retryAt = ?
+        WHERE singleton = 1`).run(stop.status, stop.endpoint, stop.receivedAt, stop.retryAt);
+    });
+  }
+
+  clearProviderBlock(): boolean {
+    return this.db.prepare(`UPDATE provider_state SET stopStatus = NULL, endpoint = NULL,
+      receivedAt = NULL, retryAt = NULL WHERE singleton = 1 AND stopStatus = 403`).run().changes > 0;
+  }
+
+  providerRequests(now: number) {
+    if (this.installedSchema < 7) return null;
+    return this.db.prepare(`SELECT count(*) AS requests, count(*) FILTER (WHERE retry) AS retries,
+      count(*) FILTER (WHERE status = 200) AS http200, count(*) FILTER (WHERE status = 304) AS http304,
+      count(*) FILTER (WHERE status = 403) AS http403, count(*) FILTER (WHERE status = 429) AS http429,
+      count(*) FILTER (WHERE status IS NULL OR status NOT IN (200, 304, 403, 429)) AS otherFailures
+      FROM provider_requests WHERE startedAt > ? AND startedAt <= ?`).get(now - diagnosticsWindowMs, now);
   }
 
   currentLeague(): CurrentLeague | null {

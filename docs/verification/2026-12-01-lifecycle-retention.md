@@ -9,7 +9,7 @@
 
 ## SQLite storage
 
-The synthetic workload uses fixture proportions across 23 categories. It verifies observation counts, then runs the real league transition and writes a new league's first hour. See the [benchmark script](../../scripts/benchmark-market.mjs) and the [SQLite storage decision](../decisions/LIFECYCLE.md).
+The synthetic workload distributes generated rows across 23 categories using static source weights derived from the 2026-11-30 capture row counts. The current benchmark stores those counts as constants and generates its own prices/activity; it does not load or replay captured provider rows. It verifies observation counts, then runs the league transition and writes a new league's first hour. See the [benchmark script](../../scripts/benchmark-market.mjs) and the [SQLite storage decision](../decisions/LIFECYCLE.md).
 
 | Workload | Main DB before and after rollover and refill | Reusable pages after rollover | WAL after reset and checkpoint | Reset time |
 | --- | ---: | ---: | ---: | ---: |

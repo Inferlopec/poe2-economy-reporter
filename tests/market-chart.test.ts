@@ -51,6 +51,12 @@ test("renderer labels the real partial coverage and emits bounded 800x300 PNG", 
   assert.ok(image.bytes.byteLength < 100_000);
   const raster = decoded(image);
   assert.equal(raster.byteLength, (800 * 3 + 1) * 300);
+  assert.match(image.description!, /Market data: poe\.ninja/);
+  const attributionDrawn = Array.from({length: 17}, (_, i) => i + 270).some(y => {
+    const start = y * (800 * 3 + 1) + 1 + 600 * 3;
+    return raster.subarray(start, start + 140 * 3).some(value => value > 30);
+  });
+  assert.equal(attributionDrawn, true, "the source label is drawn into the PNG footer");
   for (let y = 242; y < 300; y++) {
     for (let x = 740; x < 800; x++) {
       const offset = y * (800 * 3 + 1) + 1 + x * 3;

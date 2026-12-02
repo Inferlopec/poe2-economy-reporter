@@ -20,7 +20,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",
-    "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts",
+    "test": "npm run build && node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs",
+    "check:docs": "node scripts/check-doc-links.mjs",
     "start": "node dist/cli.js",
     "check": "node dist/cli.js check",
     "preview": "node dist/cli.js preview"

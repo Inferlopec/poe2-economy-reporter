@@ -1,8 +1,8 @@
 {
   "core": {
     "rates": {
-      "exalted": 400.1,
-      "chaos": 13.09
+      "exalted": 400.5,
+      "chaos": 13.25
     },
     "primary": "divine",
     "secondary": "chaos"
@@ -13,10 +13,10 @@
       "itemId": "Rite of Passage Golden Charm",
       "detailsId": "rite-of-passage-golden-charm",
       "name": "Rite of Passage",
-      "icon": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ2hhcm1zL1VuaXF1ZXMvR29sZGVuVW5pcXVlQ2hhcm0iLCJ3IjoxLCJoIjoxLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/f76038bf1c/GoldenUniqueCharm.png",
+      "icon": null,
       "category": "Charm",
-      "primaryValue": 7.0,
-      "listingCount": 1653,
+      "primaryValue": 0.26,
+      "listingCount": 1000,
       "corrupted": false
     }
   ]

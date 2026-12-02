@@ -22,7 +22,7 @@ const signal = () => new AbortController().signal;
 const available = (id) => [{ id, name: id }, { id: "Standard", name: "Standard" }];
 const status = (code, headers = {}) => new Response(null, { status: code, headers });
 
-test("every documented PoE2 source normalizes existing real response fixtures", async () => {
+test("every documented PoE2 source normalizes synthetic response fixtures", async () => {
   for (const source of marketSources) {
     const raw = await fixture(source.type, false);
     const overview = normalizeOverview(raw, source);
@@ -35,7 +35,7 @@ test("every documented PoE2 source normalizes existing real response fixtures", 
   }
 });
 
-test("live fragments, expedition roles, variants and Uncut scope map to distinct identities", async () => {
+test("fragment, expedition, variant and Uncut IDs map to distinct identities", async () => {
   const fragmentRaw = await fixture("Fragments");
   const expRaw = await fixture("Expedition");
   const gemRaw = await fixture("UncutGems");
@@ -76,7 +76,7 @@ test("live fragments, expedition roles, variants and Uncut scope map to distinct
   assert.equal(variants.lines.length, 3);
   assert.equal(new Set(variants.lines.map(({ item }) => item.name)).size, 1);
   assert.deepEqual(variants.lines.map(({ item }) => item.variant).sort(), ["Magic", "Normal", "Rare"]);
-  assert.ok(variants.lines.every(({ item }) => item.group === null && item.iconUrl.startsWith("https://")));
+  assert.ok(variants.lines.every(({ item }) => item.group === null && item.iconUrl === null));
 });
 
 test("optional amounts are independent, preserve legitimate zero activity and reject ambiguous identity", async () => {
@@ -193,7 +193,7 @@ test("restart, HTTP 304 and reordered 200s cannot create fresh independent obser
         assert.equal(requestHeaders.get("if-none-match"), '"new"');
         return Response.json(changed);
     }
-  }, clock);
+  }, clock, async delay => { now += delay; });
 
   let store = new MarketStore(path);
   const run = () => new MarketCollector(store, provider, new Map(), [currency], clock, () => {})
@@ -201,7 +201,7 @@ test("restart, HTTP 304 and reordered 200s cannot create fresh independent obser
   await run();
   const league = store.currentLeague();
   const [first] = [...store.observationsAt(league, startHour)];
-  assert.equal(league.selectedAt, now);
+  assert.equal(league.selectedAt, now - 2_000);
   assert.equal(league.startAt, null);
   assert.equal(first.fetchedAt, now);
   assert.equal(first.sourceObservedAt, null);
@@ -244,14 +244,14 @@ test("restart, HTTP 304 and reordered 200s cannot create fresh independent obser
   assert.deepEqual([...store.history(league, first.key)].map(({ hour }) => hour), [startHour, startHour + 4]);
 });
 
-test("partial failures preserve catalog, healthy new categories and expiry of retry-after", async (t) => {
+test("ordinary partial failures preserve catalog and healthy new categories", async (t) => {
   const store = new MarketStore(await isolated(t));
   t.after(() => store.close());
   const config = marketConfig({ market: { additional_sources: { exchange: ["FutureTokens"], stash: ["FutureStash"] } } });
   const selected = config.sources.filter(({ type }) => ["Currency", "FutureTokens", "FutureStash"].includes(type));
   let now = Date.UTC(2026, 10, 30, 10);
   let phase = 0;
-  let sleeps = 0;
+  const sleeps = [];
   const calls = [];
   const money = await fixture("Currency");
   const unique = await fixture("UniqueCharms");
@@ -263,7 +263,7 @@ test("partial failures preserve catalog, healthy new categories and expiry of re
     assert.equal(url.searchParams.get("league"), "Known Trade");
     if (type === "Currency") {
       if (phase === 0) return Response.json(money);
-      if (phase === 1) return status(429, { "retry-after": "7200" });
+      if (phase === 1) return status(503, { "retry-after": "7200" });
       return status(503);
     }
     if (type === "FutureStash") {
@@ -274,7 +274,7 @@ test("partial failures preserve catalog, healthy new categories and expiry of re
     const fresh = structuredClone(money);
     fresh.lines[0].primaryValue += phase + 1;
     return Response.json(fresh);
-  }, () => now, async () => { sleeps++; });
+  }, () => now, async delay => { sleeps.push(delay); now += delay; });
   const run = () => new MarketCollector(store, provider, config.leagueStartById, selected, () => now, () => {})
     .collect(marketHour(now), signal());
   await run();
@@ -296,7 +296,7 @@ test("partial failures preserve catalog, healthy new categories and expiry of re
     assert.equal(store.sourceHealth("FutureStash", "stash").status, "unavailable");
     assert.equal(store.sourceHealth("leagues", "discovery").status, "unavailable");
   }
-  assert.equal(sleeps, 1);
+  assert.equal(sleeps.filter(delay => delay === 5_000).length, 1);
 });
 
 test("invalid first startup waits, verified rollover is transactional and rejects old generations", async (t) => {
@@ -316,7 +316,7 @@ test("invalid first startup waits, verified rollover is transactional and reject
       return Response.json(discovery, { status: discoveryStatus });
     overviewCalls++;
     return rowsAvailable ? Response.json(data) : status(404);
-  }, () => now);
+  }, () => now, async delay => { now += delay; });
   const run = () => new MarketCollector(store, provider, leagueStartById, [currency], () => now, () => {})
     .collect(marketHour(now), signal());
   await run();
@@ -327,7 +327,7 @@ test("invalid first startup waits, verified rollover is transactional and reject
   discovery = available("First Trade");
   await run();
   const first = store.currentLeague();
-  assert.equal(first.selectedAt, now);
+  assert.equal(first.selectedAt, now - 2_000);
   const instance = "https://fluxer.example/api";
   const key = "daily/2026-11-30/1";
   store.delivery.reserve(instance, "102", { key, guild: "100", channel: "101",
@@ -363,7 +363,7 @@ test("invalid first startup waits, verified rollover is transactional and reject
   await run();
   const next = store.currentLeague();
   assert.equal(next.id, "New Trade");
-  assert.equal(next.selectedAt, now);
+  assert.equal(next.selectedAt, now - 2_000);
   assert.equal(next.startAt, Date.parse(start));
   assert.equal(store.delivery.get(instance, "102", key).rolloverRequested, 1);
   assert.deepEqual(store.catalog(next), []);
@@ -407,14 +407,14 @@ test("v5 upgrades with durable expiry for old messages and preserves current-lea
   const previous = new DatabaseSync(path);
   try {
     removeLifecycleTables(previous);
-    previous.exec("PRAGMA user_version = 5");
+    previous.exec("DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 5");
   } finally { previous.close(); }
   store = new MarketStore(path, true);
   try { assert.equal(store.status().retention, null); }
   finally { store.close(); }
   store = new MarketStore(path, false, config.retention);
   try {
-    assert.equal(store.status().schemaVersion, 6);
+    assert.equal(store.status().schemaVersion, 7);
     const rows = keys.map(key => store.delivery.get(instance, bot, key));
     assert.deepEqual(rows.map(row => row.rolloverRequested), [1, 1, 0, 0, 0, 0]);
     assert.deepEqual(rows.map(row => row.expiresAt), [
@@ -460,7 +460,7 @@ test("source-defined same-name variants keep separate histories when a later ove
     const lines = raw.lines.filter(({ variant }) => variant !== "Magic")
       .map((line) => ({ ...line, primaryValue: line.primaryValue * 2 }));
     return Response.json({ ...raw, lines });
-  }, () => now);
+  }, () => now, async delay => { now += delay; });
   const collector = new MarketCollector(store, provider, new Map(), [tablets], () => now, () => {});
   await collector.collect(firstHour, signal());
   const league = store.currentLeague();
@@ -482,9 +482,9 @@ test("native core rates use the same sample's quotes and leave missing inputs un
   raw.lines = raw.lines.filter(({ id }) => id !== "annul");
   raw.lines.find(({ id }) => id === "divine").primaryValue = 400;
   raw.lines.find(({ id }) => id === "mirror").primaryValue = 320_000;
-  const now = Date.UTC(2026, 10, 30, 13);
+  let now = Date.UTC(2026, 10, 30, 13);
   const provider = new PoeNinja(async (rawUrl) => new URL(rawUrl).pathname.endsWith("/leagues")
-    ? Response.json(available("Trade League")) : Response.json(raw), () => now);
+    ? Response.json(available("Trade League")) : Response.json(raw), () => now, async delay => { now += delay; });
   const collector = new MarketCollector(store, provider, new Map(), [currency], () => now, () => {});
   await collector.collect(marketHour(now), signal());
   const league = store.currentLeague();
@@ -498,7 +498,7 @@ test("native core rates use the same sample's quotes and leave missing inputs un
 test("shutdown cancels a pending request without recording false source health", async (t) => {
   const store = new MarketStore(await isolated(t));
   t.after(() => store.close());
-  const now = Date.UTC(2026, 10, 30, 13);
+  let now = Date.UTC(2026, 10, 30, 13);
   const controller = new AbortController();
   let calls = 0;
   const provider = new PoeNinja(async (rawUrl, { signal }) => {
@@ -506,7 +506,7 @@ test("shutdown cancels a pending request without recording false source health",
     if (new URL(rawUrl).pathname.endsWith("/leagues")) return Response.json(available("Trade League"));
     controller.abort();
     signal.throwIfAborted();
-  }, () => now);
+  }, () => now, async delay => { now += delay; });
   const collector = new MarketCollector(store, provider, new Map(), [currency, tablets], () => now, () => {});
   await collector.collect(marketHour(now), controller.signal);
   assert.equal(calls, 2);

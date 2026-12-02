@@ -36,6 +36,10 @@ sed -e 's|^FLUXER_API_URL=.*|FLUXER_API_URL=https://fluxer.invalid/api|' \
   .env.example >"$scratch/.env"
 cat >"$scratch/fixtures/offline.mjs" <<'JS'
 import { readFileSync } from "node:fs";
+const realNow = Date.now;
+const offset = 60_000 - realNow() % 3_600_000;
+Date.now = () => realNow() + offset;
+Math.random = () => 0;
 const fixture = name => JSON.parse(readFileSync(new URL(name + ".json", import.meta.url), "utf8"));
 globalThis.fetch = async raw => {
   const url = new URL(raw);
@@ -83,7 +87,7 @@ assert.deepEqual(
 JS
 
 compose up -d --wait --wait-timeout 60
-for (( attempt=0; attempt<30; attempt++ )); do
+for (( attempt=0; attempt<60; attempt++ )); do
   compose exec -T reporter node dist/cli.js market-status >"$scratch/before.json"
   compose logs --no-color reporter >"$scratch/reporter.log"
   if node -e 'process.exit(require(process.argv[1]).sources.some(s => s.endpoint === "UniqueWeapons") ? 0 : 1)' \

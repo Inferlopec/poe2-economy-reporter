@@ -149,7 +149,7 @@ test("source-specific conversion direction and activity", () => {
   assert.equal(o!.price, 0.2);
   assert.equal(o!.activity, 0.4);
 });
-test("real differing source cores are retained", async () => {
+test("source-specific synthetic cores are retained independently", async () => {
   const a = normalize(await fixture("Currency"), "Currency", "L", now, c)[0]!;
   const b = normalize(
     await fixture("UniqueWeapons"),

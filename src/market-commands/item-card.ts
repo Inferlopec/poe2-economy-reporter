@@ -1,3 +1,4 @@
+import { marketDataLink } from "../market-data/attribution.js";
 import { categoryColors, safeText } from "../fluxer/message.js";
 import type { Message, RichEmbed } from "../fluxer/message.js";
 import type { AnalyticsConfig } from "../market-analytics/config.js";
@@ -16,7 +17,6 @@ export interface CardOptions {
   analytics: AnalyticsConfig;
 }
 
-const sourceLink = "https://poe.ninja/poe2/economy";
 
 export const statusLabel: Record<PriceStatus, string> = {
   fresh: "",
@@ -93,7 +93,7 @@ export function buildItemCard(
     title: label(itemLabel(item), 115),
     color,
     ...(thumbnail ? { thumbnail } : {}),
-    description: [category, `[poe.ninja PoE2 economy overview](${sourceLink})`,
+    description: [category, marketDataLink,
       ...warning.map(text => `🟡 ${text}`)].join("\n"),
     fields: [
       { name: lastKnown ? "Last known price" : "Price", value: quotedPrice(analysis, value), inline: true },
@@ -108,7 +108,7 @@ export function buildItemCard(
           (period === "7d" ? "" : `\nLow / high · ${range(history)}`)
         : "N/A · fewer than two distinct priced observation times") },
     ],
-    footer: { text: [`${label(analysis.league.name, 100)} · poe.ninja`,
+    footer: { text: [label(analysis.league.name, 100),
       value && `${lastKnown ? "Last known · " : ""}${timeBasis(value)} ${date(value.at)}`,
       current && current !== value && `Current snapshot · ${timeBasis(current)} ${date(current.at)}`,
       `Updated ${date(now)}`].filter(Boolean).join(" · ") },

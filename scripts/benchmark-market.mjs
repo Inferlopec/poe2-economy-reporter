@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -13,9 +13,22 @@ if (!Number.isInteger(days) || days < 1 || days > 365 ||
     !Number.isInteger(items) || items < marketSources.length || items > 10_000)
   throw Error("Usage: node scripts/benchmark-market.mjs [days: 1–365] [items: 23–10000]");
 
+// Original 2026-11-30 capture row counts, retained only as static workload
+// weights. Benchmark records themselves are generated below and do not replay
+// source observations or depend on captured provider data.
+const sourceWeights = {
+  Abyss: 15, Breach: 28, Currency: 51, Delirium: 26, Essences: 50,
+  Expedition: 16, Fragments: 25, Idols: 34, LineageSupportGems: 74,
+  PrecursorTablets: 23, Ritual: 39, Runes: 122, SoulCores: 47,
+  UncutGems: 4, UniqueAccessories: 87, UniqueArmours: 438,
+  UniqueCharms: 12, UniqueFlasks: 6, UniqueJewels: 14,
+  UniqueSanctumRelics: 5, UniqueTablets: 9, UniqueWeapons: 148,
+  Verisium: 21,
+};
 const sourceSizes = marketSources.map(({ type }) => {
-  const fixture = JSON.parse(readFileSync(new URL(`../tests/fixtures/${type}.json`, import.meta.url)));
-  return type === "UncutGems" ? 4 : fixture.lines.length;
+  const weight = sourceWeights[type];
+  if (!weight) throw Error(`Missing benchmark workload weight for ${type}`);
+  return weight;
 });
 const totalWeight = sourceSizes.reduce((a, b) => a + b, 0);
 let allocated = 0;

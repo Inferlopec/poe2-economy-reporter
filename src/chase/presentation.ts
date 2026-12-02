@@ -1,3 +1,4 @@
+import { marketDataLink } from "../market-data/attribution.js";
 import { messageLimits } from "../fluxer/message.js";
 import type { Message, RichEmbed } from "../fluxer/message.js";
 import { display, formatTime } from "../market-analytics/display.js";
@@ -60,12 +61,12 @@ export function buildChaseIndex(
 ): Message {
   const title = `Chase Items · ${items.length}/${limit}`;
   const footer = {
-    text: `${league ? `${label(league.name, 100)} · ` : ""}poe.ninja · Updated ${formatTime(now, timezone)}`,
+    text: `${league ? `${label(league.name, 100)} · ` : ""}Updated ${formatTime(now, timezone)}`,
   };
   const head: RichEmbed = { title, footer, ...(indexLink ? {url: indexLink} : {}) };
   if (!items.length) return { embeds: [{ ...head, description: "The shared watchlist is empty. In the Market channel, use " +
     "`!poe chase add <name>` to track an item, `!poe chase remove <name>` to stop tracking it, " +
-    "or `!poe chase list` to view the list." }] };
+    `or \`!poe chase list\` to view the list.\n\n${marketDataLink}` }] };
 
   const rows = items.map(({ analysis: item, link }) => {
     const state = item.status === "fresh" ? "" : ` · ${trackingStatus[item.status]}`;
@@ -80,11 +81,11 @@ export function buildChaseIndex(
     };
   });
   // Reserve space for the ownership marker and split unusually long rows across embeds in the same index message.
-  const fixed = title.length + footer.text.length + 100 +
+  const fixed = title.length + footer.text.length + marketDataLink.length + 100 +
     rows.reduce((total, row) => total + row.tail.length + (row.link?.length ?? 0) + 10, 0);
   const nameLimit = Math.max(12, Math.min(115, Math.floor((messageLimits.embedTextTotal - fixed) / (rows.length * 2))));
   const descriptions: string[] = [];
-  let page = "";
+  let page = `${marketDataLink}\n`;
   for (const { item, link, tail } of rows) {
     const title = indexLabel(item, nameLimit);
     const row = `${link ? `[${title}](${link})` : `**${title}**`}${tail}`;
