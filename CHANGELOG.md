@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Keep Daily, Market, and Chase prices fresh after valid unchanged provider checks. Show 0% for equal prices when historical evidence supports the comparison. Preserve chart gaps, reuse existing SQLite snapshots, and require independent observations to confirm Alerts.
+- Remove the legacy `preview --demo` CLI command (and `npm run preview`).
+- Change `market-status` `fluxerAttachmentReclamation` from a string (`"unverified"`) to an object (`{ chaseChartLayout: "ordinary_attachment", runtimeVerification: "not_checked_at_runtime" }`); scripts that parse this field may need updating.
 
 ## 0.4.0-rc.2
 

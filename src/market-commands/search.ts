@@ -53,15 +53,10 @@ export function searchMarketItems(items: readonly MarketItem[], query: string, a
   if (!term) return [];
   const candidates = items.filter(({ source, sourceId }) => includeItem(source, sourceId));
   const allowed = (item: MarketItem) => !allowedKeys || allowedKeys.has(item.key);
-  const matchesDisplayExact = (item: MarketItem, target: string) =>
-    normalized(item.name) === target || normalized(itemLabel(item)) === target;
   const matchesExact = (item: MarketItem, target: string) =>
-    matchesDisplayExact(item, target) || normalized(item.sourceId) === target;
+    normalized(item.name) === target || normalized(item.sourceId) === target || normalized(itemLabel(item)) === target;
   const exact = candidates.filter((item) => matchesExact(item, term));
-  const allowedExact = exact.filter(allowed);
-  if (allowedExact.length) return allowedExact.slice(0, 5);
-  // Refuse partial/fuzzy fallback when the query explicitly names an untracked item or variant.
-  if (exact.some((item) => matchesDisplayExact(item, term))) return [];
+  if (exact.length) return exact.filter(allowed).slice(0, 5);
   const alias = aliases.get(term);
   if (alias) {
     const aliased = candidates.filter(item => matchesExact(item, alias));

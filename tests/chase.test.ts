@@ -484,3 +484,18 @@ test("rollover on an in-flight Chase index edit clears old cards, prices and pen
   assert.equal(ctx.index().embeds[0].title, "Chase Items · 0/10");
   assert.match(ctx.index().embeds[0].footer.text, /New League/);
 });
+
+test("chase remove rejects an untracked exact Currency sourceId without removing a partial match", t => {
+  const ctx = setup(t);
+  ctx.at(start + HOUR);
+  sample(ctx.store, ctx.league, "Currency", "exchange", ctx.now(), [
+    {id: "chaos", name: "Chaos Orb", price: 0.01, activity: 1000},
+    {id: "perfect-chaos-orb", name: "Perfect Chaos Orb", price: 0.25, activity: 500},
+  ]);
+  assert.match(ctx.run("!poe chase add perfect chaos").content, /Now tracking.*Perfect Chaos Orb/);
+  assert.equal(ctx.store.chase.list().length, 1);
+  assert.match(ctx.run("!poe chase remove chaos").content, /No matching tracked item/);
+  assert.equal(ctx.store.chase.list().length, 1);
+  assert.match(ctx.run("!poe chase remove perfect chaos").content, /Stopped tracking.*Perfect Chaos Orb/);
+  assert.equal(ctx.store.chase.list().length, 0);
+});
