@@ -32,6 +32,9 @@ Read the relevant specification and roadmap sections before implementation. If r
 - Separate complete collection from publication eligibility. Apply approved eligibility before ranking; do not force-fill lists or silently tune thresholds, weights, or membership.
 - Only validated current-league discovery may trigger rollover. Keep league start metadata separate from league selection.
 - Persist delivery intent and state needed for idempotency, cooldowns, quotas, watchlists, and cleanup. Ambiguous sends remain ambiguous until reconciled.
+- Handle each persisted delivery state (`pending`, `unknown`, `sent`, `deleted`) explicitly. Reconcile diagnostic projections with the authoritative delivery journal regardless of which writer updates it.
+- Match live units and ordering in offline reports and replays. Count quota usage by delivery message key and apply daily quotas and message caps before starting cooldowns. Evaluate hourly alerts at full collection-cycle completion and check freshness against the latest source snapshot and health available at that time. Use the live timestamp semantics for delivery-based cooldowns and label any estimated timing.
+- Stream league history chronologically. Keep per-item state and bounded rolling windows, evict points by validation hour for revalidated observations and by observation hour otherwise, and avoid buffering signal lists across the league. Reconstruct cooldown, quota, and anti-echo state from league start even for trailing `--days` windows.
 - Delete only known bot-owned messages and completed Market commands as specified in section 10 of the product specification. Preserve active Chase cards and the pinned index; a user deletion is a projection failure. Do not bypass Fluxer cleanup by deleting backing storage objects.
 
 ### External services
@@ -46,6 +49,8 @@ Read the relevant specification and roadmap sections before implementation. If r
 1. Inspect the branch, working tree, relevant code/configuration/tests, and current milestone. Preserve user changes.
 2. Make only the requested cohesive change. Do not advance to another milestone without instruction.
 3. Add or update focused tests with behavior changes. Prefer fixtures, fake clocks, temporary databases, and mock transports; live checks are explicit integration work.
+   - When code replays or summarizes live behavior offline, run the live service and the offline calculation against the same SQLite fixture under the live configuration (`1.0×` for threshold grids). Compare individual outcomes by signal key and evaluation hour, including delivery or suppression status where applicable. Check the aggregates as well.
+   - Cover relevant boundaries with fixtures for `unchanged` streaks longer than the lookback window, items omitted from a newer snapshot, stale or unavailable sources, same-hour batching and overflow, `Europe/Riga` midnight quota resets, and delayed sibling sources. When changing streaming or reporting paths, benchmark a league-scale fixture and record elapsed time and peak memory.
 4. Run relevant tests, typecheck, build, and lint when configured. Inspect the diff and report actual results, assumptions, and limitations. Do not weaken tests to pass.
 5. Do not create commits, tags, releases, publish images, or deploy without explicit authorization.
 6. When documentation changes, keep it aligned with implementation and run `npm run check:docs` to validate repository-relative Markdown links and headings offline.
