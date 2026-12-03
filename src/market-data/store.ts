@@ -160,10 +160,10 @@ export interface CalibrationSample {
   rates: ReadonlyMap<string, number>;
 }
 
-export interface CalibrationObservationRow {
-  item: MarketItem;
+export interface CalibrationRawObservation {
   hour: number;
   sampleId: number;
+  itemId: number;
   price: number | null;
   activity: number | null;
 }
@@ -574,26 +574,41 @@ export class MarketStore implements ProviderRequestJournal {
     `).all(fromHour, toHour, league.generation, league.id) as unknown as SourceHealth[];
   }
 
-  *calibrationGroupedObservations(
-    league: CurrentLeague, fromHour: number, toHour: number,
-    extraSampleIds: readonly number[] = [], group?: MarketItem["group"],
-  ): IterableIterator<CalibrationObservationRow> {
-    const extraClause = extraSampleIds.length
-      ? ` OR o.sampleId IN (${extraSampleIds.map(() => "?").join(",")})`
-      : "";
+  calibrationCatalog(league: CurrentLeague): Map<number, MarketItem> {
     const rows = this.db.prepare(`
-      SELECT ${catalogFields}, o.hour, o.sampleId, o.price, o.activity
-      FROM catalog c JOIN observations o ON o.itemId = c.id
-      WHERE ${group ? "c.marketGroup = ?" : "c.marketGroup IS NOT NULL"}
-        AND (o.hour BETWEEN ? AND ?${extraClause}) AND ${currentGeneration}
-      ORDER BY c.id, o.hour
-    `).iterate(
-      ...(group ? [group] : []),
-      fromHour, toHour, ...extraSampleIds, league.generation, league.id,
-    ) as IterableIterator<CatalogRow & { hour: number; sampleId: number; price: number | null; activity: number | null }>;
-    for (const { hour, sampleId, price, activity, ...itemRow } of rows) {
-      yield { item: readItem(itemRow), hour, sampleId, price, activity };
-    }
+      SELECT id, ${catalogFields}
+      FROM catalog
+      WHERE marketGroup IS NOT NULL AND ${currentGeneration}
+      ORDER BY id
+    `).all(league.generation, league.id) as unknown as Array<CatalogRow & { id: number }>;
+    return new Map(rows.map(({ id, ...itemRow }) => [id, readItem(itemRow)]));
+  }
+
+  *calibrationObservationsByHour(
+    league: CurrentLeague, fromHour: number, toHour: number,
+  ): IterableIterator<CalibrationRawObservation> {
+    const rows = this.db.prepare(`
+      SELECT s.hour, o.sampleId, o.itemId, o.price, o.activity
+      FROM samples s
+      JOIN observations o ON o.sampleId = s.id
+      JOIN catalog c ON c.id = o.itemId
+      WHERE s.hour BETWEEN ? AND ? AND c.marketGroup IS NOT NULL AND ${currentGeneration}
+      ORDER BY s.hour, s.id
+    `).iterate(fromHour, toHour, league.generation, league.id) as IterableIterator<CalibrationRawObservation>;
+    yield* rows;
+  }
+
+  calibrationSampleObservations(
+    league: CurrentLeague, sampleId: number,
+  ): Array<{ itemId: number; price: number | null; activity: number | null }> {
+    return this.db.prepare(`
+      SELECT o.itemId, o.price, o.activity
+      FROM observations o
+      JOIN catalog c ON c.id = o.itemId
+      WHERE o.sampleId = ? AND c.marketGroup IS NOT NULL AND ${currentGeneration}
+    `).all(sampleId, league.generation, league.id) as unknown as Array<{
+      itemId: number; price: number | null; activity: number | null;
+    }>;
   }
 
   coreRates(league: CurrentLeague, hour: number) {

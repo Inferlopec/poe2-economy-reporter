@@ -30,7 +30,14 @@ export function formatCoreRate(
   return primary;
 }
 
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+
 export function formatTime(time: number, timezone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: timezone, year: "numeric", month: "short", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", timeZoneName: "short" }).format(time);
+  let formatter = timeFormatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, year: "numeric", month: "short", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+    timeFormatters.set(timezone, formatter);
+  }
+  return formatter.format(time);
 }

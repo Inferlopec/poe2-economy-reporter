@@ -4,22 +4,24 @@ import { rankPriceSignals } from "../alerts/signals.js";
 import type { AlertSignal, AlertSignalType } from "../alerts/signals.js";
 import type { AlertOutcomeKind, AlertOutcomeRow, AlertType } from "../alerts/store.js";
 import { DailySchedule } from "../daily/schedule.js";
+import { messageLimits } from "../fluxer/message.js";
 import { movementGroups } from "../market-analytics/config.js";
 import type { MovementGroup } from "../market-analytics/config.js";
-import { point, referenceChange, valueObservation } from "../market-analytics/prices.js";
-import type { Activity, PriceChange, PricePoint, ValuedObservation } from "../market-analytics/prices.js";
+import { referenceToleranceMs } from "../market-analytics/prices.js";
+import type { Activity, PriceChange, PricePoint, TimeBasis } from "../market-analytics/prices.js";
 import { alertThresholdExceedance, eligibility, eligibleActivity, eligiblePrice } from "../market-analytics/ranking.js";
 import { currentLeagueWarmup, warmupPhaseStart } from "../market-analytics/service.js";
 import { leagueWarmup } from "../market-analytics/warmup.js";
 import type { Warmup } from "../market-analytics/warmup.js";
 import type { MarketConfig } from "../market-data/config.js";
-import { sampleFreshnessAt, unchangedEvidenceAt } from "../market-data/evidence.js";
+import { observationTime, sampleFreshnessAt, unchangedEvidenceAt } from "../market-data/evidence.js";
 import { marketHour } from "../market-data/model.js";
 import type { CurrentLeague, MarketGroup, MarketItem, SourceHealth } from "../market-data/model.js";
+import { toQuote } from "../market-data/quotes.js";
 import type { PriceQuote } from "../market-data/quotes.js";
 import type { CalibrationSample, MarketStore, StoredObservation } from "../market-data/store.js";
 import { coreCurrencies } from "../market-data/taxonomy.js";
-import { HOUR } from "../shared.js";
+import { HOUR, positive } from "../shared.js";
 
 const REPORT_SCHEMA_VERSION = 1;
 const SCALES_6H = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
@@ -212,13 +214,31 @@ export interface CalibrationReport {
   };
 }
 
-interface TimelinePoint {
-  hour: number;
+interface SampleMeta {
+  validBase: boolean;
+  validUnvalidated: boolean;
   at: number;
-  availableAt: number;
-  validatedAt?: number;
-  valued: ValuedObservation;
-  pricePoint: PricePoint;
+  freshnessAt: number;
+  timeBasis: TimeBasis;
+  divineRate: number | undefined;
+  exaltedRate: number | undefined;
+}
+
+interface CompactPoint {
+  hour: number;
+  observationHour: number;
+  at: number;
+  price: number;
+  divine: number | null;
+  timeBasis: TimeBasis | "revalidated";
+  sampleId: number;
+}
+
+interface CompactChange {
+  current: CompactPoint;
+  reference: CompactPoint;
+  percent: number;
+  absolute: number;
 }
 
 interface ConfirmationState {
@@ -228,6 +248,15 @@ interface ConfirmationState {
   observedAt: number;
 }
 
+interface ItemSimState {
+  window: CompactPoint[];
+  priors6h: Array<ConfirmationState | null>;
+  priors24h: Array<ConfirmationState | null>;
+  lastFired24h: Array<number | null>;
+  lastBase6hConfirmedAt: number | null;
+  rolling6h: Array<{ at: number; absPercent: number }>;
+}
+
 interface SimBucket {
   phase: string;
   group: MarketGroup;
@@ -235,13 +264,20 @@ interface SimBucket {
   fired: number;
 }
 
-interface ConfirmedSim6h {
-  hour: number;
-  acquiredAt: number;
-  at: number;
-  leagueDay: number | null;
+interface CompactConfirmed6h {
+  itemId: number;
+  item: MarketItem;
+  group: MarketGroup;
+  type: AlertSignalType;
   phase: string;
-  signal: AlertSignal;
+  leagueDay: number | null;
+  direction: -1 | 1;
+  priority: number;
+  minPercent: number;
+  minAbsolute: number;
+  cooldownMs: number;
+  change: CompactChange;
+  activity: Activity | null;
 }
 
 const lexical = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -282,6 +318,94 @@ function phaseOf(warmup: Warmup): string {
   return warmup.phase ?? warmup.state;
 }
 
+function buildSampleMeta(sample: CalibrationSample, maxAgeMs: number): SampleMeta {
+  const { fetchedAt, cacheAgeSeconds, httpDate, rates } = sample;
+  const cacheAge = typeof cacheAgeSeconds === "number" && Number.isSafeInteger(cacheAgeSeconds) &&
+    cacheAgeSeconds >= 0 ? cacheAgeSeconds : null;
+  const at = observationTime({ sourceObservedAt: null, fetchedAt, cacheAgeSeconds: cacheAge });
+  const freshnessAt = sampleFreshnessAt({ sourceObservedAt: null, fetchedAt, cacheAgeSeconds: cacheAge, httpDate });
+  const validBase = Number.isFinite(fetchedAt) && Number.isFinite(at) && at >= 0 && at <= fetchedAt;
+  return {
+    validBase,
+    validUnvalidated: validBase && fetchedAt - freshnessAt <= maxAgeMs,
+    at,
+    freshnessAt,
+    timeBasis: cacheAge !== null ? "cache_age" : "first_retrieval",
+    divineRate: rates.get("divine"),
+    exaltedRate: rates.get("exalted"),
+  };
+}
+
+function valueRowCompact(
+  item: MarketItem,
+  sample: CalibrationSample,
+  meta: SampleMeta,
+  price: number | null,
+  activity: number | null,
+  quote: PriceQuote,
+  hour: number,
+  validatedAt?: number,
+): { point: CompactPoint; activity: Activity | null; freshnessAt: number } | null {
+  if (validatedAt === undefined ? !meta.validUnvalidated : !meta.validBase) return null;
+  const divine = positive(price) ? toQuote(price, sample.priceUnit, "divine", meta.divineRate) : null;
+  const pointPrice = quote === "divine"
+    ? divine
+    : (positive(price) ? toQuote(price, sample.priceUnit, "exalted", meta.exaltedRate) : null);
+  if (!positive(pointPrice)) return null;
+
+  let normalizedActivity: Activity | null = null;
+  if (item.family === "stash") {
+    if (activity !== null && Number.isSafeInteger(activity) && activity >= 0) {
+      normalizedActivity = { kind: "listings", value: activity };
+    }
+  } else if (activity !== null) {
+    const turnover = toQuote(activity, sample.priceUnit, "divine", meta.divineRate);
+    if (turnover !== null) normalizedActivity = { kind: "turnover", value: turnover };
+  }
+
+  return {
+    point: {
+      hour,
+      observationHour: sample.hour,
+      at: validatedAt ?? meta.at,
+      price: pointPrice,
+      divine: quote === "exalted" && divine !== null ? divine : null,
+      timeBasis: validatedAt === undefined ? meta.timeBasis : "revalidated",
+      sampleId: sample.id,
+    },
+    activity: normalizedActivity,
+    freshnessAt: validatedAt ?? meta.freshnessAt,
+  };
+}
+
+function referenceChangeCompact(
+  current: CompactPoint, history: readonly CompactPoint[], windowMs: number, earliestAt: number,
+): CompactChange | null {
+  if (!positive(windowMs) || !Number.isFinite(current.at) || !positive(current.price) || current.at < earliestAt) {
+    return null;
+  }
+  const target = current.at - windowMs;
+  if (target + referenceToleranceMs < earliestAt) return null;
+  let best: CompactPoint | null = null;
+  let distance = referenceToleranceMs;
+  for (const candidate of history) {
+    if (candidate.at < earliestAt || !positive(candidate.price) ||
+        !Number.isFinite(candidate.at) || candidate.at >= current.at)
+      continue;
+    const delta = Math.abs(candidate.at - target);
+    if (delta > distance) continue;
+    if (!best || delta < distance || candidate.at < best.at ||
+        (candidate.at === best.at && candidate.observationHour < best.observationHour)) {
+      best = candidate;
+      distance = delta;
+    }
+  }
+  if (!best) return null;
+  const absolute = current.price - best.price;
+  const percent = absolute / best.price * 100;
+  return Number.isFinite(percent) ? { current, reference: best, absolute, percent } : null;
+}
+
 function toStoredObservation(
   league: CurrentLeague, item: MarketItem, sample: CalibrationSample, price: number | null, activity: number | null,
 ): StoredObservation {
@@ -308,6 +432,89 @@ function toStoredObservation(
   };
 }
 
+function toPricePoint(
+  league: CurrentLeague,
+  item: MarketItem,
+  quote: PriceQuote,
+  pt: CompactPoint,
+  sample: CalibrationSample,
+): PricePoint {
+  return {
+    observation: toStoredObservation(league, item, sample, null, null),
+    at: pt.at,
+    timeBasis: pt.timeBasis,
+    quote,
+    price: pt.price,
+    ...(quote === "exalted" && pt.divine !== null ? { divine: pt.divine } : {}),
+  };
+}
+
+function toRankSignal(entry: CompactConfirmed6h, league: CurrentLeague): AlertSignal {
+  const quote = entry.type === "currency_rate" ? requiredQuote(entry.item) : "divine";
+  const observation = { key: entry.item.key, leagueId: league.id, leagueGeneration: league.generation } as StoredObservation;
+  return {
+    key: entry.item.key,
+    group: entry.group,
+    item: entry.item,
+    change: {
+      current: {
+        observation,
+        at: entry.change.current.at,
+        timeBasis: entry.change.current.timeBasis,
+        quote,
+        price: entry.change.current.price,
+      },
+      reference: {
+        observation,
+        at: entry.change.reference.at,
+        timeBasis: entry.change.reference.timeBasis,
+        quote,
+        price: entry.change.reference.price,
+      },
+      percent: entry.change.percent,
+      absolute: entry.change.absolute,
+    },
+    activity: entry.activity,
+    direction: entry.direction,
+    priority: entry.priority,
+    minPercent: entry.minPercent,
+    minAbsolute: entry.minAbsolute,
+    cooldownMs: entry.cooldownMs,
+    observedAt: entry.change.current.at,
+    type: entry.type,
+  };
+}
+
+function materializeAlertSignal(
+  entry: CompactConfirmed6h,
+  league: CurrentLeague,
+  samplesById: ReadonlyMap<number, CalibrationSample>,
+): AlertSignal {
+  const quote = entry.type === "currency_rate" ? requiredQuote(entry.item) : "divine";
+  const currentSample = samplesById.get(entry.change.current.sampleId)!;
+  const referenceSample = samplesById.get(entry.change.reference.sampleId)!;
+  const change: PriceChange = {
+    current: toPricePoint(league, entry.item, quote, entry.change.current, currentSample),
+    reference: toPricePoint(league, entry.item, quote, entry.change.reference, referenceSample),
+    percent: entry.change.percent,
+    absolute: entry.change.absolute,
+  };
+  return {
+    key: entry.item.key,
+    group: entry.group,
+    item: entry.item,
+    change,
+    activity: entry.activity,
+    direction: entry.direction,
+    priority: entry.priority,
+    minPercent: entry.minPercent,
+    minAbsolute: entry.minAbsolute,
+    cooldownMs: entry.cooldownMs,
+    observedAt: entry.change.current.at,
+    type: entry.type,
+  };
+}
+
 function pushTopExample<T extends { percent: number; at: string; itemName: string; variant: string | null }>(
   list: T[], entry: T, limit: number,
 ): void {
@@ -319,72 +526,6 @@ function pushTopExample<T extends { percent: number; at: string; itemName: strin
 
 function formatIso(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
-function buildValidatedIndex(
-  polls: readonly SourceHealth[], samplesById: ReadonlyMap<number, CalibrationSample>,
-) {
-  const sampleLookup = new Map<string, CalibrationSample>();
-  for (const sample of samplesById.values()) {
-    sampleLookup.set(`${sample.endpoint}\0${sample.family}\0${sample.hour}\0${sample.fetchedAt}`, sample);
-  }
-  const bySampleId = new Map<number, Array<{ hour: number; validatedAt: number; checkedAt: number }>>();
-  for (const poll of polls) {
-    if (poll.status !== "unchanged" || poll.lastChangedAt === null) continue;
-    const sample = sampleLookup.get(
-      `${poll.endpoint}\0${poll.family}\0${marketHour(poll.lastChangedAt)}\0${poll.lastChangedAt}`,
-    );
-    if (!sample) continue;
-    const validatedAt = unchangedEvidenceAt(poll, {
-      sourceObservedAt: null,
-      fetchedAt: sample.fetchedAt,
-      cacheAgeSeconds: sample.cacheAgeSeconds,
-      snapshotFingerprint: sample.fingerprint,
-    });
-    if (validatedAt !== undefined && marketHour(validatedAt) === poll.hour) {
-      let entries = bySampleId.get(sample.id);
-      if (!entries) { entries = []; bySampleId.set(sample.id, entries); }
-      entries.push({ hour: poll.hour, validatedAt, checkedAt: poll.checkedAt });
-    }
-  }
-  return bySampleId;
-}
-
-function buildItemTimeline(
-  league: CurrentLeague,
-  item: MarketItem,
-  rows: readonly { hour: number; sampleId: number; price: number | null; activity: number | null }[],
-  samplesById: ReadonlyMap<number, CalibrationSample>,
-  validatedBySampleId: ReadonlyMap<number, ReadonlyArray<{ hour: number; validatedAt: number; checkedAt: number }>>,
-  maxAgeMs: number,
-  lookbackFromHour: number,
-  toHour: number,
-): TimelinePoint[] {
-  const quote = requiredQuote(item);
-  const points: TimelinePoint[] = [];
-  for (const row of rows) {
-    const sample = samplesById.get(row.sampleId);
-    if (!sample) continue;
-    const raw = toStoredObservation(league, item, sample, row.price, row.activity);
-    if (row.hour >= lookbackFromHour && row.hour <= toHour) {
-      const valued = valueObservation(raw, sample.rates, maxAgeMs);
-      const pricePoint = point(valued, quote);
-      if (valued && pricePoint) points.push({ hour: row.hour, at: pricePoint.at, availableAt: sample.fetchedAt, valued, pricePoint });
-    }
-    const validations = validatedBySampleId.get(sample.id);
-    if (validations) {
-      for (const { hour, validatedAt, checkedAt } of validations) {
-        if (hour < lookbackFromHour || hour > toHour) continue;
-        const valued = valueObservation(raw, sample.rates, maxAgeMs, validatedAt);
-        const pricePoint = point(valued, quote);
-        if (valued && pricePoint) {
-          points.push({ hour, at: pricePoint.at, availableAt: checkedAt, validatedAt, valued, pricePoint });
-        }
-      }
-    }
-  }
-  points.sort((a, b) => a.hour - b.hour || a.at - b.at);
-  return points;
 }
 
 function buildDailySlots(config: MarketConfig["daily"], fromAt: number, now: number) {
@@ -514,7 +655,8 @@ function summarizeHealth(
 
 function evaluateGroupGate(
   item: MarketItem,
-  change: PriceChange,
+  currentPrice: number,
+  referencePrice: number,
   activity: Activity | null,
   warmup: Warmup,
   analytics: MarketConfig["analytics"],
@@ -528,7 +670,7 @@ function evaluateGroupGate(
   const inherited = eligibility(item, analytics);
   return Boolean(
     inherited &&
-    eligiblePrice(change.current.price, change.reference.price, inherited) &&
+    eligiblePrice(currentPrice, referencePrice, inherited) &&
     activity &&
     eligibleActivity(group, activity, inherited.minActivity),
   );
@@ -580,33 +722,60 @@ export function buildCalibrationReport(
       evaluatedDays.push(nowDay);
     }
 
+    const itemsById = store.calibrationCatalog(league);
     const samplesById = store.calibrationSamples(league, toHour);
+    const sampleMetaById = new Map<number, SampleMeta>();
+    for (const sample of samplesById.values()) {
+      sampleMetaById.set(sample.id, buildSampleMeta(sample, config.analytics.maxAgeMs));
+    }
+
     const polls = store.calibrationPolls(league, dataFromHour, toHour);
-    const validatedBySampleId = buildValidatedIndex(polls, samplesById);
-    const extraSampleIds = new Set<number>();
+    const hourTickAt = new Map<number, number>();
     const sampleLookup = new Map<string, CalibrationSample>();
     const pollsBySource = new Map<string, SourceHealth[]>();
     const samplesBySource = new Map<string, CalibrationSample[]>();
+    const activeHourSet = new Set<number>();
+
     for (const sample of samplesById.values()) {
+      if (sample.fetchedAt > now) continue;
       const sourceKey = `${sample.endpoint}\0${sample.family}`;
       sampleLookup.set(`${sourceKey}\0${sample.hour}\0${sample.fetchedAt}`, sample);
       let list = samplesBySource.get(sourceKey);
       if (!list) { list = []; samplesBySource.set(sourceKey, list); }
       list.push(sample);
+      if (sample.hour >= dataFromHour && sample.hour <= toHour) activeHourSet.add(sample.hour);
     }
     for (const list of samplesBySource.values()) list.sort((a, b) => a.hour - b.hour);
+
+    const unchangedPollsByHour = new Map<number, Array<{
+      sample: CalibrationSample; meta: SampleMeta; validatedAt: number; checkedAt: number;
+    }>>();
     for (const poll of polls) {
+      if (poll.checkedAt <= now) {
+        hourTickAt.set(poll.hour, Math.max(hourTickAt.get(poll.hour) ?? 0, poll.checkedAt));
+      }
       const sourceKey = `${poll.endpoint}\0${poll.family}`;
       let list = pollsBySource.get(sourceKey);
       if (!list) { list = []; pollsBySource.set(sourceKey, list); }
       list.push(poll);
-      if (poll.status === "unchanged" && poll.lastChangedAt !== null) {
-        const sample = sampleLookup.get(
-          `${sourceKey}\0${marketHour(poll.lastChangedAt)}\0${poll.lastChangedAt}`,
-        );
-        if (sample && sample.hour < dataFromHour) extraSampleIds.add(sample.id);
+      if (poll.status === "unchanged" && poll.lastChangedAt !== null && poll.checkedAt <= now) {
+        const sample = sampleLookup.get(`${sourceKey}\0${marketHour(poll.lastChangedAt)}\0${poll.lastChangedAt}`);
+        if (!sample) continue;
+        const validatedAt = unchangedEvidenceAt(poll, {
+          sourceObservedAt: null,
+          fetchedAt: sample.fetchedAt,
+          cacheAgeSeconds: sample.cacheAgeSeconds,
+          snapshotFingerprint: sample.fingerprint,
+        });
+        if (validatedAt !== undefined && marketHour(validatedAt) === poll.hour) {
+          let entries = unchangedPollsByHour.get(poll.hour);
+          if (!entries) { entries = []; unchangedPollsByHour.set(poll.hour, entries); }
+          entries.push({ sample, meta: sampleMetaById.get(sample.id)!, validatedAt, checkedAt: poll.checkedAt });
+          activeHourSet.add(poll.hour);
+        }
       }
     }
+    for (const entries of unchangedPollsByHour.values()) entries.sort((a, b) => a.checkedAt - b.checkedAt);
 
     const dailySlots = buildDailySlots(config.daily, Math.max(fromHour * HOUR, league.selectedAt), now);
     const dailySourceState = new Map<string, Array<{ sample: CalibrationSample; validatedAt?: number | undefined } | null>>();
@@ -646,97 +815,57 @@ export function buildCalibrationReport(
           httpDate: sample.httpDate,
         });
         if (slot.at - freshnessAt > config.analytics.maxAgeMs) return null;
-        if (sample.hour < dataFromHour) extraSampleIds.add(sample.id);
         return { sample, validatedAt };
       });
       dailySourceState.set(sourceKey, states);
     }
-    const extraIds = [...extraSampleIds];
 
-    // Pass 1: Boss Fragments shortlist & hourly alert cohort.
-    const bossByHour = new Map<number, Array<{ item: MarketItem; turnover: number }>>();
-    const bossStats = new Map<string, { item: MarketItem; hoursFresh: number; hoursInTop5: number; turnovers: number[] }>();
-    const processBossItem = (
-      item: MarketItem,
-      rows: readonly { hour: number; sampleId: number; price: number | null; activity: number | null }[],
-    ) => {
-      const timeline = buildItemTimeline(
-        league, item, rows, samplesById, validatedBySampleId,
-        config.analytics.maxAgeMs, dataFromHour, toHour,
-      );
-      const stat = { item, hoursFresh: 0, hoursInTop5: 0, turnovers: [] as number[] };
-      const seenHours = new Set<number>();
-      for (const entry of timeline) {
-        if (entry.hour < dataFromHour || entry.hour > toHour || seenHours.has(entry.hour)) continue;
-        seenHours.add(entry.hour);
-        const { valued } = entry;
-        if (valued.divine === null || valued.activity?.kind !== "turnover" ||
-            !Number.isFinite(valued.activity.value) || valued.activity.value < 0) continue;
-        const turnover = valued.activity.value;
-        if (entry.hour >= fromHour) {
-          stat.hoursFresh++;
-          stat.turnovers.push(turnover);
-        }
-        let list = bossByHour.get(entry.hour);
-        if (!list) { list = []; bossByHour.set(entry.hour, list); }
-        list.push({ item, turnover });
-      }
-      if (stat.hoursFresh > 0) bossStats.set(item.key, stat);
-    };
-    let bossItem: MarketItem | null = null;
-    let bossRows: Array<{ hour: number; sampleId: number; price: number | null; activity: number | null }> = [];
-    for (const row of store.calibrationGroupedObservations(league, dataFromHour, toHour, extraIds, "boss_fragments")) {
-      if (bossItem && bossItem.key !== row.item.key) {
-        processBossItem(bossItem, bossRows);
-        bossRows = [];
-      }
-      bossItem = row.item;
-      bossRows.push(row);
+    const dailySlotsByHour = new Map<number, Array<{ slotIdx: number; day: string; at: number }>>();
+    for (let slotIdx = 0; slotIdx < dailySlots.length; slotIdx++) {
+      const slot = dailySlots[slotIdx]!;
+      const slotHour = marketHour(slot.at);
+      let list = dailySlotsByHour.get(slotHour);
+      if (!list) { list = []; dailySlotsByHour.set(slotHour, list); }
+      list.push({ slotIdx, day: slot.day, at: slot.at });
+      activeHourSet.add(slotHour);
     }
-    if (bossItem) processBossItem(bossItem, bossRows);
 
-    const bossAlertCohortByHour = new Map<number, Set<string>>();
-    const sortedBossHours = [...bossByHour.keys()].sort((a, b) => a - b);
+    // Precompute per-item metadata once per catalog entry.
+    const itemMetaById = new Map<number, {
+      item: MarketItem;
+      group: MarketGroup;
+      quote: PriceQuote;
+      signalType: AlertSignalType;
+      settings: AlertMovementSettings;
+      dailyThreshold: ReturnType<typeof eligibility>;
+    }>();
+    for (const [itemId, item] of itemsById) {
+      if (!item.group) continue;
+      itemMetaById.set(itemId, {
+        item,
+        group: item.group,
+        quote: requiredQuote(item),
+        signalType: item.group === "core_currency" ? "currency_rate" : "item_price",
+        settings: alertSettings(config.alerts, item),
+        dailyThreshold: item.group !== "core_currency" && item.group !== "boss_fragments"
+          ? eligibility(item, config.analytics)
+          : null,
+      });
+    }
+
+    // Single chronological hour-by-hour pass: Boss Fragments, Daily slots, 6h & 24h simulations.
+    const bossStats = new Map<number, { item: MarketItem; hoursFresh: number; hoursInTop5: number; turnovers: number[] }>();
     let prevTop5Key = "";
     let top5Changes = 0;
     let bossHoursEvaluated = 0;
-    for (const hour of sortedBossHours) {
-      const ranked = bossByHour.get(hour)!.sort((a, b) => b.turnover - a.turnover || lexical(a.item.key, b.item.key));
-      bossAlertCohortByHour.set(hour, new Set(ranked.slice(0, config.alerts.bossFragmentsLimit).map(({ item }) => item.key)));
-      if (hour < fromHour || hour > toHour) continue;
-      bossHoursEvaluated++;
-      const top5 = ranked.slice(0, config.analytics.bossFragmentsLimit);
-      for (const { item } of top5) {
-        const stat = bossStats.get(item.key);
-        if (stat) stat.hoursInTop5++;
-      }
-      const key = top5.map(({ item }) => item.key).join("\0");
-      if (prevTop5Key && key !== prevTop5Key) top5Changes++;
-      prevTop5Key = key;
-    }
-    const bossFragments: CalibrationReport["bossFragments"] = {
-      hoursEvaluated: bossHoursEvaluated,
-      shortlistLimit: config.analytics.bossFragmentsLimit,
-      top5ChurnRate: bossHoursEvaluated > 1 ? round(top5Changes / (bossHoursEvaluated - 1)) : 0,
-      fragments: [...bossStats.values()]
-        .sort((a, b) => b.hoursInTop5 - a.hoursInTop5 || b.hoursFresh - a.hoursFresh || lexical(a.item.key, b.item.key))
-        .map((stat) => ({
-          itemName: stat.item.name,
-          sourceId: stat.item.sourceId,
-          hoursFresh: stat.hoursFresh,
-          hoursInTop5: stat.hoursInTop5,
-          shareInTop5: bossHoursEvaluated > 0 ? round(stat.hoursInTop5 / bossHoursEvaluated) : 0,
-          turnoverDivine: quantiles(stat.turnovers),
-        })),
-    };
 
-    // Pass 2: Stream all grouped items for 6h/24h alert simulations and Daily calibration.
     const sim6h = SCALES_6H.map((scale) => ({
       scale,
       totalConfirmed: 0,
       totalFired: 0,
       firedDeliveryKeys: new Set<string>(),
-      confirmedByHour: new Map<number, ConfirmedSim6h[]>(),
+      cooldownUntil: new Map<number, number>(),
+      usedQuotaByDay: new Map<string, { currency_rate: number; item_price: number }>(),
       quotaSuppressedDays: { currency: new Set<string>(), item: new Set<string>() },
       buckets: new Map<string, SimBucket>(),
       dailyMessages: new Map<string, { currency: Set<string>; item: Set<string> }>(
@@ -773,54 +902,160 @@ export function buildCalibrationReport(
       if (fired) bucket.fired++;
     };
 
-    const processGroupedItem = (
-      item: MarketItem,
-      rows: readonly { hour: number; sampleId: number; price: number | null; activity: number | null }[],
-    ) => {
-      const group = item.group;
-      if (!group) return;
-      const timeline = buildItemTimeline(
-        league, item, rows, samplesById, validatedBySampleId,
-        config.analytics.maxAgeMs, dataFromHour, toHour,
-      );
-      if (!timeline.length) return;
+    const itemStates = new Map<number, ItemSimState>();
+    const getOrCreateItemState = (itemId: number): ItemSimState => {
+      let state = itemStates.get(itemId);
+      if (!state) {
+        state = {
+          window: [],
+          priors6h: SCALES_6H.map(() => null),
+          priors24h: SCALES_24H.map(() => null),
+          lastFired24h: SCALES_24H.map(() => null),
+          lastBase6hConfirmedAt: null,
+          rolling6h: [],
+        };
+        itemStates.set(itemId, state);
+      }
+      return state;
+    };
 
-      // Daily evaluation at scheduled 09:00 local slots.
-      if (group !== "core_currency" && group !== "boss_fragments") {
-        const threshold = eligibility(item, config.analytics);
-        if (threshold) {
-          const dailyEntry = dailyPerGroup[group];
-          const rowBySampleId = new Map(rows.map((r) => [r.sampleId, r]));
-          const sourceStates = dailySourceState.get(`${item.source}\0${item.family}`);
-          let historyStart = 0;
-          for (let slotIdx = 0; slotIdx < dailySlots.length; slotIdx++) {
-            const slot = dailySlots[slotIdx]!;
-            const active = sourceStates?.[slotIdx];
-            if (!active) continue;
-            const row = rowBySampleId.get(active.sample.id);
-            if (!row) continue;
-            const raw = toStoredObservation(league, item, active.sample, row.price, row.activity);
-            const valued = valueObservation(raw, active.sample.rates, config.analytics.maxAgeMs, active.validatedAt);
-            const currentPoint = point(valued, "divine");
-            if (!valued || !currentPoint) continue;
+    type SampleRows = Array<{ itemId: number; price: number | null; activity: number | null }>;
+    const latestSampleRowsBySource = new Map<string, { sampleId: number; rows: SampleRows }>();
+    const rowsForSample = (sample: CalibrationSample): SampleRows => {
+      const sourceKey = `${sample.endpoint}\0${sample.family}`;
+      const cached = latestSampleRowsBySource.get(sourceKey);
+      if (cached && cached.sampleId === sample.id) return cached.rows;
+      const rows = store.calibrationSampleObservations(league, sample.id);
+      latestSampleRowsBySource.set(sourceKey, { sampleId: sample.id, rows });
+      return rows;
+    };
 
-            const slotHour = marketHour(slot.at);
-            while (historyStart < timeline.length && timeline[historyStart]!.hour < slotHour - lookbackHours - 1) {
-              historyStart++;
-            }
-            const candidates: PricePoint[] = [];
-            for (let j = historyStart; j < timeline.length && timeline[j]!.hour <= slotHour; j++) {
-              const entry = timeline[j]!;
-              if (entry.availableAt <= slot.at) candidates.push(entry.pricePoint);
-            }
-            const ch24 = referenceChange(currentPoint, candidates, 24 * HOUR);
+    const activeHours = [...activeHourSet].sort((a, b) => a - b);
+    const obsIter = store.calibrationObservationsByHour(league, dataFromHour, toHour);
+    let nextObs = obsIter.next();
+
+    const alertMessageOptions = { timezone: config.daily.timezone, colors: config.alerts.colors };
+    const priceTypes: readonly AlertSignalType[] = ["currency_rate", "item_price"];
+    const sourceLookup = new Map<string, MarketConfig["sources"][number]>(
+      config.sources.map((s) => [`${s.type}\0${s.family}`, s]),
+    );
+
+    for (const hour of activeHours) {
+      while (!nextObs.done && nextObs.value.hour < hour) {
+        nextObs = obsIter.next();
+      }
+      const changedBySampleId = new Map<number, SampleRows>();
+      while (!nextObs.done && nextObs.value.hour === hour) {
+        const obs = nextObs.value;
+        const sample = samplesById.get(obs.sampleId);
+        if (sample && sample.fetchedAt <= now) {
+          let list = changedBySampleId.get(obs.sampleId);
+          if (!list) { list = []; changedBySampleId.set(obs.sampleId, list); }
+          list.push({ itemId: obs.itemId, price: obs.price, activity: obs.activity });
+        }
+        nextObs = obsIter.next();
+      }
+
+      const changedSamplesInHour = [...changedBySampleId.entries()]
+        .map(([sampleId, rows]) => ({
+          sample: samplesById.get(sampleId)!,
+          meta: sampleMetaById.get(sampleId)!,
+          rows,
+        }))
+        .sort((a, b) => a.sample.fetchedAt - b.sample.fetchedAt || a.sample.id - b.sample.id);
+      const unchangedInHour = unchangedPollsByHour.get(hour) ?? [];
+      const slotsInHour = dailySlotsByHour.get(hour) ?? [];
+
+      const bossHourItems = new Map<number, { item: MarketItem; turnover: number }>();
+      const changedItemsThisHour: Array<{
+        itemId: number;
+        itemMeta: NonNullable<ReturnType<typeof itemMetaById.get>>;
+        sample: CalibrationSample;
+        point: CompactPoint;
+        activity: Activity | null;
+        freshnessAt: number;
+      }> = [];
+      let maxFetchedAtInChanged = 0;
+
+      const pushWindowPoint = (state: ItemSimState, pt: CompactPoint) => {
+        while (state.window.length && hour - state.window[0]!.hour > lookbackHours + 1) {
+          state.window.shift();
+        }
+        state.window.push(pt);
+      };
+
+      const ingestChangedSample = (entry: (typeof changedSamplesInHour)[number]) => {
+        const { sample, meta, rows } = entry;
+        latestSampleRowsBySource.set(`${sample.endpoint}\0${sample.family}`, { sampleId: sample.id, rows });
+        if (sample.fetchedAt > maxFetchedAtInChanged) maxFetchedAtInChanged = sample.fetchedAt;
+        for (const row of rows) {
+          const itemMeta = itemMetaById.get(row.itemId);
+          if (!itemMeta) continue;
+          const valued = valueRowCompact(itemMeta.item, sample, meta, row.price, row.activity, itemMeta.quote, hour);
+          if (!valued) continue;
+          const state = getOrCreateItemState(row.itemId);
+          pushWindowPoint(state, valued.point);
+          changedItemsThisHour.push({
+            itemId: row.itemId,
+            itemMeta,
+            sample,
+            point: valued.point,
+            activity: valued.activity,
+            freshnessAt: valued.freshnessAt,
+          });
+          if (itemMeta.group === "boss_fragments" && valued.activity?.kind === "turnover" &&
+              Number.isFinite(valued.activity.value) && valued.activity.value >= 0) {
+            bossHourItems.set(row.itemId, { item: itemMeta.item, turnover: valued.activity.value });
+          }
+        }
+      };
+
+      const ingestUnchangedPoll = (entry: (typeof unchangedInHour)[number]) => {
+        const { sample, meta, validatedAt } = entry;
+        const rows = rowsForSample(sample);
+        for (const row of rows) {
+          const itemMeta = itemMetaById.get(row.itemId);
+          if (!itemMeta) continue;
+          const valued = valueRowCompact(
+            itemMeta.item, sample, meta, row.price, row.activity, itemMeta.quote, hour, validatedAt,
+          );
+          if (!valued) continue;
+          const state = getOrCreateItemState(row.itemId);
+          pushWindowPoint(state, valued.point);
+          if (itemMeta.group === "boss_fragments" && valued.activity?.kind === "turnover" &&
+              Number.isFinite(valued.activity.value) && valued.activity.value >= 0) {
+            bossHourItems.set(row.itemId, { item: itemMeta.item, turnover: valued.activity.value });
+          }
+        }
+      };
+
+      const evaluateDailySlot = (slot: { slotIdx: number; day: string; at: number }) => {
+        for (const sourceKey of sourceLookup.keys()) {
+          const active = dailySourceState.get(sourceKey)?.[slot.slotIdx];
+          if (!active) continue;
+          const activeMeta = sampleMetaById.get(active.sample.id)!;
+          const rows = rowsForSample(active.sample);
+          for (const row of rows) {
+            const itemMeta = itemMetaById.get(row.itemId);
+            if (!itemMeta?.dailyThreshold) continue;
+            const valued = valueRowCompact(
+              itemMeta.item, active.sample, activeMeta, row.price, row.activity, "divine", hour, active.validatedAt,
+            );
+            if (!valued) continue;
+            const state = itemStates.get(row.itemId);
+            if (!state) continue;
+            const ch24 = referenceChangeCompact(valued.point, state.window, 24 * HOUR, 0);
             if (!ch24) continue;
+            const threshold = itemMeta.dailyThreshold;
+            const group = itemMeta.group as MovementGroup;
+            const dailyEntry = dailyPerGroup[group];
             const okPrice = eligiblePrice(ch24.current.price, ch24.reference.price, threshold);
             const act = valued.activity;
             const okActivity = Boolean(act && eligibleActivity(group, act, threshold.minActivity));
             const nonzero = ch24.absolute !== 0;
             const scale = Math.max(ch24.current.price, ch24.reference.price);
-            const okPercent = nonzero && atLeast(Math.abs(ch24.absolute), ch24.reference.price * (threshold.minPercent / 100), scale);
+            const okPercent = nonzero &&
+              atLeast(Math.abs(ch24.absolute), ch24.reference.price * (threshold.minPercent / 100), scale);
             const okAbsolute = nonzero && atLeast(Math.abs(ch24.absolute), threshold.minAbsolute, scale);
             const passed = [okPrice, okActivity, okPercent, okAbsolute].filter(Boolean).length;
             if (passed === 4) {
@@ -835,217 +1070,214 @@ export function buildCalibrationReport(
             }
           }
         }
+      };
+
+      let changedIdx = 0;
+      let unchangedIdx = 0;
+      for (const slot of slotsInHour) {
+        while (changedIdx < changedSamplesInHour.length &&
+               changedSamplesInHour[changedIdx]!.sample.fetchedAt <= slot.at) {
+          ingestChangedSample(changedSamplesInHour[changedIdx++]!);
+        }
+        while (unchangedIdx < unchangedInHour.length && unchangedInHour[unchangedIdx]!.checkedAt <= slot.at) {
+          ingestUnchangedPoll(unchangedInHour[unchangedIdx++]!);
+        }
+        evaluateDailySlot(slot);
+      }
+      while (changedIdx < changedSamplesInHour.length) {
+        ingestChangedSample(changedSamplesInHour[changedIdx++]!);
+      }
+      while (unchangedIdx < unchangedInHour.length) {
+        ingestUnchangedPoll(unchangedInHour[unchangedIdx++]!);
       }
 
-      // Hourly 6h and 24h alert simulation (changed observations in [dataFromHour, toHour], recorded in [fromHour, toHour]).
-      const settings = alertSettings(config.alerts, item);
-      const signalType: AlertSignalType = group === "core_currency" ? "currency_rate" : "item_price";
-      const priors6h = SCALES_6H.map((): ConfirmationState | null => null);
-      const priors24h = SCALES_24H.map((): ConfirmationState | null => null);
-      const lastFired24h = SCALES_24H.map((): number | null => null);
-      let lastBase6hConfirmedAt: number | null = null;
-      const rolling6h: Array<{ at: number; absPercent: number }> = [];
-      const windowEntries: TimelinePoint[] = [];
+      // Boss Fragments ranking & alert cohort for this hour.
+      const inReportWindow = hour >= fromHour && hour <= toHour;
+      let bossTopAlert: Set<string> | undefined;
+      if (bossHourItems.size > 0) {
+        const rankedBoss = [...bossHourItems.entries()]
+          .sort((a, b) => b[1].turnover - a[1].turnover || lexical(a[1].item.key, b[1].item.key));
+        bossTopAlert = new Set(rankedBoss.slice(0, config.alerts.bossFragmentsLimit).map(([, e]) => e.item.key));
+        if (inReportWindow) {
+          bossHoursEvaluated++;
+          for (const [itemId, { item, turnover }] of rankedBoss) {
+            let stat = bossStats.get(itemId);
+            if (!stat) {
+              stat = { item, hoursFresh: 0, hoursInTop5: 0, turnovers: [] };
+              bossStats.set(itemId, stat);
+            }
+            stat.hoursFresh++;
+            stat.turnovers.push(turnover);
+          }
+          const top5 = rankedBoss.slice(0, config.analytics.bossFragmentsLimit);
+          for (const [itemId] of top5) {
+            const stat = bossStats.get(itemId);
+            if (stat) stat.hoursInTop5++;
+          }
+          const top5Key = top5.map(([, e]) => e.item.key).join("\0");
+          if (prevTop5Key && top5Key !== prevTop5Key) top5Changes++;
+          prevTop5Key = top5Key;
+        }
+      }
 
-      for (const entry of timeline) {
-        const current = entry.pricePoint;
-        while (windowEntries.length && entry.hour - windowEntries[0]!.hour > lookbackHours + 1) {
-          windowEntries.shift();
+      if (!changedItemsThisHour.length) continue;
+
+      const tickAt = Math.max(hourTickAt.get(hour) ?? 0, maxFetchedAtInChanged);
+      const warmup = leagueWarmup(
+        league.id,
+        { leagueId: league.id, at: league.selectedAt },
+        tickAt,
+        config.analytics.warmup,
+      );
+      const phase = phaseOf(warmup);
+      const mult = warmup.percentMultiplier ?? 1;
+      const phaseStart = warmupPhaseStart(league, warmup, config.analytics);
+      const localDay = dayFormatter.format(tickAt);
+      const hourConfirmed6h: CompactConfirmed6h[][] = SCALES_6H.map(() => []);
+
+      for (const changed of changedItemsThisHour) {
+        const { itemId, itemMeta, point: current, activity, freshnessAt } = changed;
+        const { item, group, signalType, settings } = itemMeta;
+        const state = itemStates.get(itemId)!;
+
+        if (current.at < phaseStart || tickAt - freshnessAt > config.analytics.maxAgeMs) {
+          state.priors6h.fill(null);
+          state.priors24h.fill(null);
+          continue;
         }
 
-        if (entry.validatedAt === undefined && entry.hour >= dataFromHour && entry.hour <= toHour) {
-          const inReportWindow = entry.hour >= fromHour;
-          const acquiredAt = entry.valued.observation.fetchedAt;
-          const warmup = leagueWarmup(league.id, { leagueId: league.id, at: league.selectedAt }, acquiredAt, config.analytics.warmup);
-          const phase = phaseOf(warmup);
-          const mult = warmup.percentMultiplier ?? 1;
-          const phaseStart = warmupPhaseStart(league, warmup, config.analytics);
-          if (entry.at < phaseStart) {
-            priors6h.fill(null);
-            priors24h.fill(null);
-            windowEntries.push(entry);
-            continue;
-          }
-          const phasePoints = windowEntries.filter((pt) => pt.at >= phaseStart).map((pt) => pt.pricePoint);
-          const change6h = referenceChange(current, phasePoints, 6 * HOUR);
-          const change24h = referenceChange(current, phasePoints, 24 * HOUR);
-          const bossCohort = bossAlertCohortByHour.get(entry.hour);
-          const localDay = dayFormatter.format(acquiredAt);
+        const change6h = referenceChangeCompact(current, state.window, 6 * HOUR, phaseStart);
+        const change24h = referenceChangeCompact(current, state.window, 24 * HOUR, phaseStart);
 
-          if (change6h) {
-            rolling6h.push({ at: entry.at, absPercent: Math.abs(change6h.percent) });
-          }
-          while (rolling6h.length && entry.at - rolling6h[0]!.at > COOLDOWN_24H_MS) rolling6h.shift();
+        if (change6h) {
+          state.rolling6h.push({ at: current.at, absPercent: Math.abs(change6h.percent) });
+        }
+        while (state.rolling6h.length && current.at - state.rolling6h[0]!.at > COOLDOWN_24H_MS) {
+          state.rolling6h.shift();
+        }
 
-          const eligible6h = change6h !== null && change6h.absolute !== 0 &&
-            evaluateGroupGate(item, change6h, entry.valued.activity, warmup, config.analytics, bossCohort);
+        const eligible6h = change6h !== null && change6h.absolute !== 0 &&
+          evaluateGroupGate(item, change6h.current.price, change6h.reference.price, activity, warmup, config.analytics, bossTopAlert);
 
-          for (let i = 0; i < SCALES_6H.length; i++) {
-            const sim = sim6h[i]!;
-            const prior = priors6h[i]!;
-            const priority = eligible6h ? alertThresholdExceedance(change6h, settings, mult * sim.scale) : null;
-            if (priority !== null) {
-              const dir: -1 | 1 = change6h!.absolute > 0 ? 1 : -1;
-              const activePrior = prior && prior.hour === entry.hour - 1 ? prior : null;
-              if (activePrior && activePrior.phase === phase &&
-                  activePrior.direction === dir && entry.at > activePrior.observedAt) {
-                if (sim.scale === 1.0) lastBase6hConfirmedAt = entry.at;
-                const alertSignal: AlertSignal = {
-                  key: item.key,
-                  group,
-                  item,
-                  change: change6h!,
-                  activity: entry.valued.activity,
-                  direction: dir,
-                  priority,
-                  minPercent: settings.minPercent * mult * sim.scale,
-                  minAbsolute: settings.minAbsolute,
-                  cooldownMs: settings.cooldownMs,
-                  observedAt: entry.at,
-                  type: signalType,
-                };
-                let entries = sim.confirmedByHour.get(entry.hour);
-                if (!entries) { entries = []; sim.confirmedByHour.set(entry.hour, entries); }
-                entries.push({
-                  hour: entry.hour,
-                  acquiredAt,
-                  at: entry.at,
-                  leagueDay: warmup.leagueDay,
-                  phase,
-                  signal: alertSignal,
-                });
-              }
-              priors6h[i] = !prior || entry.at > prior.observedAt
-                ? { hour: entry.hour, phase, direction: dir, observedAt: entry.at }
-                : null;
-            } else {
-              priors6h[i] = null;
+        for (let i = 0; i < SCALES_6H.length; i++) {
+          const sim = sim6h[i]!;
+          const prior = state.priors6h[i]!;
+          const priority = eligible6h
+            ? alertThresholdExceedance(change6h as unknown as PriceChange, settings, mult * sim.scale)
+            : null;
+          if (priority !== null) {
+            const dir: -1 | 1 = change6h!.absolute > 0 ? 1 : -1;
+            const activePrior = prior && prior.hour === hour - 1 ? prior : null;
+            if (activePrior && activePrior.phase === phase &&
+                activePrior.direction === dir && current.at > activePrior.observedAt) {
+              if (sim.scale === 1.0) state.lastBase6hConfirmedAt = current.at;
+              hourConfirmed6h[i]!.push({
+                itemId,
+                item,
+                group,
+                type: signalType,
+                phase,
+                leagueDay: warmup.leagueDay,
+                direction: dir,
+                priority,
+                minPercent: settings.minPercent * mult * sim.scale,
+                minAbsolute: settings.minAbsolute,
+                cooldownMs: settings.cooldownMs,
+                change: change6h!,
+                activity,
+              });
             }
+            state.priors6h[i] = !activePrior || current.at > activePrior.observedAt
+              ? { hour, phase, direction: dir, observedAt: current.at }
+              : null;
+          } else {
+            state.priors6h[i] = null;
           }
+        }
 
-          const eligible24h = change24h !== null && change24h.absolute !== 0 &&
-            evaluateGroupGate(item, change24h, entry.valued.activity, warmup, config.analytics, bossCohort);
+        const eligible24h = change24h !== null && change24h.absolute !== 0 &&
+          evaluateGroupGate(item, change24h.current.price, change24h.reference.price, activity, warmup, config.analytics, bossTopAlert);
 
-          for (let i = 0; i < SCALES_24H.length; i++) {
-            const sim = sim24h[i]!;
-            const prior = priors24h[i]!;
-            if (eligible24h && alertThresholdExceedance(change24h, settings, mult * sim.scale) !== null) {
-              const dir: -1 | 1 = change24h.absolute > 0 ? 1 : -1;
-              const activePrior = prior && prior.hour === entry.hour - 1 ? prior : null;
-              const antiEchoOk = lastBase6hConfirmedAt === null || entry.at - lastBase6hConfirmedAt >= ANTI_ECHO_MS;
-              if (antiEchoOk && activePrior && activePrior.phase === phase &&
-                  activePrior.direction === dir && entry.at > activePrior.observedAt) {
-                const fired = lastFired24h[i] === null || acquiredAt - lastFired24h[i]! >= COOLDOWN_24H_MS;
-                if (fired) lastFired24h[i] = acquiredAt;
-                if (inReportWindow) {
-                  sim.totalConfirmed++;
-                  if (fired) {
-                    sim.totalFired++;
-                    const max6h = rolling6h.length
-                      ? round(rolling6h.reduce((max, sample) => Math.max(max, sample.absPercent), 0), 2)
-                      : null;
-                    pushTopExample(sim.examples, {
-                      at: formatIso(entry.at),
-                      localDay,
-                      leagueDay: warmup.leagueDay,
-                      phase,
-                      group,
-                      type: signalType,
-                      itemName: item.name,
-                      variant: item.variant,
-                      direction: dir,
-                      quote: current.quote,
-                      prevPrice: round(change24h.reference.price),
-                      currPrice: round(change24h.current.price),
-                      percent: round(change24h.percent, 2),
-                      absolute: round(change24h.absolute),
-                      activityKind: entry.valued.activity?.kind ?? null,
-                      activityValue: entry.valued.activity ? round(entry.valued.activity.value) : null,
-                      max6hInLast24h: max6h,
-                    }, MAX_SIMULATION_EXAMPLES);
-                  }
-                  addBucket(sim.buckets, phase, group, fired);
+        for (let i = 0; i < SCALES_24H.length; i++) {
+          const sim = sim24h[i]!;
+          const prior = state.priors24h[i]!;
+          if (eligible24h &&
+              alertThresholdExceedance(change24h as unknown as PriceChange, settings, mult * sim.scale) !== null) {
+            const dir: -1 | 1 = change24h.absolute > 0 ? 1 : -1;
+            const activePrior = prior && prior.hour === hour - 1 ? prior : null;
+            const antiEchoOk = state.lastBase6hConfirmedAt === null ||
+              current.at - state.lastBase6hConfirmedAt >= ANTI_ECHO_MS;
+            if (antiEchoOk && activePrior && activePrior.phase === phase &&
+                activePrior.direction === dir && current.at > activePrior.observedAt) {
+              const fired = state.lastFired24h[i] === null || tickAt - state.lastFired24h[i]! >= COOLDOWN_24H_MS;
+              if (fired) state.lastFired24h[i] = tickAt;
+              if (inReportWindow) {
+                sim.totalConfirmed++;
+                if (fired) {
+                  sim.totalFired++;
+                  const max6h = state.rolling6h.length
+                    ? round(state.rolling6h.reduce((max, s) => Math.max(max, s.absPercent), 0), 2)
+                    : null;
+                  pushTopExample(sim.examples, {
+                    at: formatIso(current.at),
+                    localDay,
+                    leagueDay: warmup.leagueDay,
+                    phase,
+                    group,
+                    type: signalType,
+                    itemName: item.name,
+                    variant: item.variant,
+                    direction: dir,
+                    quote: itemMeta.quote,
+                    prevPrice: round(change24h.reference.price),
+                    currPrice: round(change24h.current.price),
+                    percent: round(change24h.percent, 2),
+                    absolute: round(change24h.absolute),
+                    activityKind: activity?.kind ?? null,
+                    activityValue: activity ? round(activity.value) : null,
+                    max6hInLast24h: max6h,
+                  }, MAX_SIMULATION_EXAMPLES);
                 }
+                addBucket(sim.buckets, phase, group, fired);
               }
-              priors24h[i] = !prior || entry.at > prior.observedAt
-                ? { hour: entry.hour, phase, direction: dir, observedAt: entry.at }
-                : null;
-            } else {
-              priors24h[i] = null;
             }
+            state.priors24h[i] = !activePrior || current.at > activePrior.observedAt
+              ? { hour, phase, direction: dir, observedAt: current.at }
+              : null;
+          } else {
+            state.priors24h[i] = null;
           }
-        } else {
-          priors6h.fill(null);
-          priors24h.fill(null);
         }
-
-        windowEntries.push(entry);
       }
-    };
 
-    let currentItem: MarketItem | null = null;
-    let currentRows: Array<{ hour: number; sampleId: number; price: number | null; activity: number | null }> = [];
-    for (const row of store.calibrationGroupedObservations(league, dataFromHour, toHour, extraIds)) {
-      if (currentItem && currentItem.key !== row.item.key) {
-        processGroupedItem(currentItem, currentRows);
-        currentRows = [];
-      }
-      currentItem = row.item;
-      currentRows.push(row);
-    }
-    if (currentItem) processGroupedItem(currentItem, currentRows);
+      // Immediately resolve this hour's confirmed 6h signals (cooldown -> quota -> rank & message cap -> start cooldown).
+      for (let i = 0; i < SCALES_6H.length; i++) {
+        const sim = sim6h[i]!;
+        const hourEntries = hourConfirmed6h[i]!;
+        if (!hourEntries.length) continue;
 
-    // Stage B: Chronological 6h alert replay (cooldown -> rank & message cap -> daily quota -> start cooldown).
-    const alertMessageOptions = { timezone: config.daily.timezone, colors: config.alerts.colors };
-    const priceTypes: readonly AlertSignalType[] = ["currency_rate", "item_price"];
-    for (const sim of sim6h) {
-      const cooldownUntil = new Map<string, number>();
-      const usedQuotaByDay = new Map<string, { currency_rate: number; item_price: number }>();
-      const sortedHours = [...sim.confirmedByHour.keys()].sort((a, b) => a - b);
-      for (const hour of sortedHours) {
-        const inReportWindow = hour >= fromHour && hour <= toHour;
-        const hourEntries = sim.confirmedByHour.get(hour)!;
         for (const type of priceTypes) {
-          const byType = hourEntries.filter((entry) => entry.signal.type === type);
+          const byType = hourEntries.filter((entry) => entry.type === type);
           if (!byType.length) continue;
-          const tickAt = byType.reduce((max, entry) => Math.max(max, entry.acquiredAt), 0);
-          const localDay = dayFormatter.format(tickAt);
-          const available: ConfirmedSim6h[] = [];
+
+          const available: CompactConfirmed6h[] = [];
           for (const entry of byType) {
-            if ((cooldownUntil.get(entry.signal.key) ?? -Infinity) <= tickAt) {
+            if ((sim.cooldownUntil.get(entry.itemId) ?? -Infinity) <= tickAt) {
               available.push(entry);
             } else if (inReportWindow) {
               sim.totalConfirmed++;
-              addBucket(sim.buckets, entry.phase, entry.signal.group, false);
+              addBucket(sim.buckets, entry.phase, entry.group, false);
             }
           }
           if (!available.length) continue;
 
-          let includedEntries: ConfirmedSim6h[];
-          let overflowEntries: ConfirmedSim6h[];
-          if (available.length === 1) {
-            includedEntries = available;
-            overflowEntries = [];
-          } else {
-            const ranked = rankPriceSignals(available.map((e) => e.signal), config.analytics.weights);
-            const includedKeys = new Set(
-              buildPriceAlertMessage(ranked, league, alertMessageOptions).included.map((s) => s.key),
-            );
-            includedEntries = [];
-            overflowEntries = [];
-            for (const entry of available) {
-              if (includedKeys.has(entry.signal.key)) includedEntries.push(entry);
-              else overflowEntries.push(entry);
-            }
-          }
-
           const budget = type === "currency_rate"
             ? config.alerts.dailyBudgets.currencyRate
             : config.alerts.dailyBudgets.itemPrice;
-          let dayUsed = usedQuotaByDay.get(localDay);
+          let dayUsed = sim.usedQuotaByDay.get(localDay);
           if (!dayUsed) {
             dayUsed = { currency_rate: 0, item_price: 0 };
-            usedQuotaByDay.set(localDay, dayUsed);
+            sim.usedQuotaByDay.set(localDay, dayUsed);
           }
           if (dayUsed[type] >= budget) {
             if (inReportWindow) {
@@ -1053,45 +1285,66 @@ export function buildCalibrationReport(
               else sim.quotaSuppressedDays.item.add(localDay);
               for (const entry of available) {
                 sim.totalConfirmed++;
-                addBucket(sim.buckets, entry.phase, entry.signal.group, false);
+                addBucket(sim.buckets, entry.phase, entry.group, false);
               }
             }
             continue;
+          }
+
+          let includedEntries: CompactConfirmed6h[];
+          let overflowEntries: CompactConfirmed6h[];
+          if (available.length === 1) {
+            includedEntries = available;
+            overflowEntries = [];
+          } else {
+            const byKey = new Map(available.map((entry) => [entry.item.key, entry]));
+            const ranked = rankPriceSignals(available.map((entry) => toRankSignal(entry, league)), config.analytics.weights);
+            const topCandidates = ranked.slice(0, messageLimits.embeds)
+              .map((s) => materializeAlertSignal(byKey.get(s.key)!, league, samplesById));
+            const includedKeys = new Set(
+              buildPriceAlertMessage(topCandidates, league, alertMessageOptions).included.map((s) => s.key),
+            );
+            includedEntries = [];
+            overflowEntries = [];
+            for (const entry of available) {
+              if (includedKeys.has(entry.item.key)) includedEntries.push(entry);
+              else overflowEntries.push(entry);
+            }
           }
           if (!includedEntries.length) continue;
 
           dayUsed[type]++;
           for (const entry of includedEntries) {
-            cooldownUntil.set(entry.signal.key, tickAt + entry.signal.cooldownMs);
+            sim.cooldownUntil.set(entry.itemId, tickAt + entry.cooldownMs);
             if (inReportWindow) {
               sim.totalConfirmed++;
               sim.totalFired++;
-              addBucket(sim.buckets, entry.phase, entry.signal.group, true);
-              const change6h = entry.signal.change;
+              addBucket(sim.buckets, entry.phase, entry.group, true);
+              const quote = entry.type === "currency_rate" ? requiredQuote(entry.item) : "divine";
               pushTopExample(sim.examples, {
-                at: formatIso(entry.at),
+                at: formatIso(entry.change.current.at),
                 localDay,
                 leagueDay: entry.leagueDay,
                 phase: entry.phase,
-                group: entry.signal.group,
+                group: entry.group,
                 type,
-                itemName: entry.signal.item.name,
-                variant: entry.signal.item.variant,
-                direction: entry.signal.direction,
-                quote: change6h.current.quote,
-                prevPrice: round(change6h.reference.price),
-                currPrice: round(change6h.current.price),
-                percent: round(change6h.percent, 2),
-                absolute: round(change6h.absolute),
-                activityKind: entry.signal.activity?.kind ?? null,
-                activityValue: entry.signal.activity ? round(entry.signal.activity.value) : null,
+                itemName: entry.item.name,
+                variant: entry.item.variant,
+                direction: entry.direction,
+                quote,
+                prevPrice: round(entry.change.reference.price),
+                currPrice: round(entry.change.current.price),
+                percent: round(entry.change.percent, 2),
+                absolute: round(entry.change.absolute),
+                activityKind: entry.activity?.kind ?? null,
+                activityValue: entry.activity ? round(entry.activity.value) : null,
               }, MAX_SIMULATION_EXAMPLES);
             }
           }
           for (const entry of overflowEntries) {
             if (inReportWindow) {
               sim.totalConfirmed++;
-              addBucket(sim.buckets, entry.phase, entry.signal.group, false);
+              addBucket(sim.buckets, entry.phase, entry.group, false);
             }
           }
           if (inReportWindow) {
@@ -1107,8 +1360,23 @@ export function buildCalibrationReport(
           }
         }
       }
-      sim.confirmedByHour.clear();
     }
+
+    const bossFragments: CalibrationReport["bossFragments"] = {
+      hoursEvaluated: bossHoursEvaluated,
+      shortlistLimit: config.analytics.bossFragmentsLimit,
+      top5ChurnRate: bossHoursEvaluated > 1 ? round(top5Changes / (bossHoursEvaluated - 1)) : 0,
+      fragments: [...bossStats.values()]
+        .sort((a, b) => b.hoursInTop5 - a.hoursInTop5 || b.hoursFresh - a.hoursFresh || lexical(a.item.key, b.item.key))
+        .map((stat) => ({
+          itemName: stat.item.name,
+          sourceId: stat.item.sourceId,
+          hoursFresh: stat.hoursFresh,
+          hoursInTop5: stat.hoursInTop5,
+          shareInTop5: bossHoursEvaluated > 0 ? round(stat.hoursInTop5 / bossHoursEvaluated) : 0,
+          turnoverDivine: quantiles(stat.turnovers),
+        })),
+    };
 
     const outcomes = store.alerts.outcomes(league.generation, fromHour, toHour);
     const sortBuckets = (buckets: Map<string, SimBucket>) => [...buckets.values()]

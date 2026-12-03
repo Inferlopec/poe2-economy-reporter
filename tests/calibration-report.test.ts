@@ -769,3 +769,79 @@ test("calibration-report replays message_limit overflow across hours with AlertR
   assert.equal(base6h.totalFired, 12);
   assert.equal(base6h.totalMessages, 2);
 });
+
+test("calibration-report uses full collection-cycle completion time for alert cooldown (parity with AlertRunner)", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const base = Date.UTC(2026, 11, 1, 10, 0);
+  const clockRef = { now: base };
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", base - 10 * HOUR));
+  const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef);
+  const signal = new AbortController().signal;
+
+  for (let h = -7; h <= 7; h++) {
+    const hourStart = base + h * HOUR;
+    const divineEx = h < 0 ? 100 : h < 6 ? 150 : 200;
+    const currencyAt = hourStart + 5 * 60_000;
+    const runesAt = h === 1 ? hourStart + 25 * 60_000 : hourStart + 10 * 60_000;
+
+    save(store, league, currency, currencyAt, [["divine", divineEx, null, "Divine Orb"]], {
+      primary: "exalted",
+      rates: { divine: 1 / divineEx, exalted: 1 },
+    });
+    save(store, league, runes, runesAt, [["steady-rune", 2, 500, "Steady Rune"]]);
+
+    clockRef.now = runesAt;
+    await runner.evaluate(marketHour(hourStart), signal);
+  }
+
+  const actualRows = store.alerts.outcomes(league!.generation, marketHour(base - 7 * HOUR), marketHour(clockRef.now))!;
+  assert.equal(deliveredKeys.length, 1);
+  assert.equal(actualRows.filter(r => r.outcome === "sent").length, 1);
+  assert.equal(actualRows.filter(r => r.hour === marketHour(base + 7 * HOUR))[0]?.outcome, "cooldown");
+
+  const report = buildCalibrationReport(store, config, clockRef.now);
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  assert.equal(base6h.totalConfirmed, actualRows.length);
+  assert.equal(base6h.totalFired, 1);
+  assert.equal(base6h.totalMessages, 1);
+});
+
+test("calibration-report --days 1 matches AlertRunner on the trailing day of a multi-day high-movement fixture", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const start = Date.UTC(2026, 11, 1, 0, 5);
+  const clockRef = { now: start };
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", start));
+  const { runner } = makeAlertHarness(store, config, clockRef);
+  const signal = new AbortController().signal;
+
+  for (let h = 0; h <= 47; h++) {
+    const at = start + h * HOUR;
+    clockRef.now = at;
+    const divineEx = h < 12 ? 100 : h < 34 ? 130 : 170;
+    const runeA = h < 14 ? 2 : h < 38 ? 3 : 5;
+    const runeB = h < 42 ? 2 : 4;
+    save(store, league, currency, at, [["divine", divineEx, null, "Divine Orb"]], {
+      primary: "exalted",
+      rates: { divine: 1 / divineEx, exalted: 1 },
+    });
+    save(store, league, runes, at, [
+      ["multi-a", runeA, 500, "Multi A"],
+      ["multi-b", runeB, 500, "Multi B"],
+    ]);
+    await runner.evaluate(marketHour(at), signal);
+  }
+
+  const report = buildCalibrationReport(store, config, clockRef.now, { days: 1 });
+  const trailingActual = store.alerts.outcomes(league!.generation, report.window!.fromHour, report.window!.toHour)!;
+  const trailingMessages = new Set(
+    trailingActual.filter(r => r.outcome === "sent").map(r => `alert/${r.generation}/${r.hour}/${r.type}`),
+  );
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  assert.equal(base6h.totalConfirmed, trailingActual.length);
+  assert.equal(base6h.totalFired, trailingActual.filter(r => r.outcome === "sent").length);
+  assert.equal(base6h.totalMessages, trailingMessages.size);
+});
