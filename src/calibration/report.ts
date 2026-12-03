@@ -158,6 +158,7 @@ export interface CalibrationReport {
     }>;
   };
   alertSimulation?: {
+    cycleTrackingFromHour: number | null;
     grid6h: Array<{
       scale: number;
       totalConfirmed: number;
@@ -730,6 +731,7 @@ export function buildCalibrationReport(
     }
 
     const polls = store.calibrationPolls(league, dataFromHour, toHour);
+    const { trackedFromHour, completedByHour } = store.collectionCycleCoverage(dataFromHour, toHour, now);
     const hourTickAt = new Map<number, number>();
     const sampleLookup = new Map<string, CalibrationSample>();
     const pollsBySource = new Map<string, SourceHealth[]>();
@@ -1122,7 +1124,9 @@ export function buildCalibrationReport(
 
       if (!changedItemsThisHour.length) continue;
 
-      const tickAt = Math.max(hourTickAt.get(hour) ?? 0, maxFetchedAtInChanged);
+      const completedAt = completedByHour.get(hour);
+      if (trackedFromHour !== null && hour >= trackedFromHour && completedAt === undefined) continue;
+      const tickAt = completedAt ?? Math.max(hourTickAt.get(hour) ?? 0, maxFetchedAtInChanged);
       const warmup = leagueWarmup(
         league.id,
         { leagueId: league.id, at: league.selectedAt },
@@ -1437,6 +1441,7 @@ export function buildCalibrationReport(
       collectionHealth: summarizeHealth(config, polls, fromHour, toHour),
       actualAlertOutcomes: summarizeOutcomes(outcomes, fromHour, toHour, config.alerts.dailyBudgets),
       alertSimulation: {
+        cycleTrackingFromHour: trackedFromHour,
         grid6h: sim6h.map((sim) => {
           const currencyPerDay = evaluatedDays.map((day) => sim.dailyMessages.get(day)?.currency.size ?? 0);
           const itemPerDay = evaluatedDays.map((day) => sim.dailyMessages.get(day)?.item.size ?? 0);

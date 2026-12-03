@@ -284,7 +284,7 @@ test("schema v2 upgrades without changing existing ownership rows", async () => 
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 8);
+      assert.equal(store.status().schemaVersion, 9);
       assert.equal(store.delivery.get(target.instance, bot, "help/100/120")?.state, "pending");
       assert.equal(store.daily.latest(), null);
     } finally { store.close(); }

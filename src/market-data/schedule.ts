@@ -21,6 +21,7 @@ export async function collectHours(
 
   store.pruneProviderRequests(clock());
   const startup = clock();
+  store.startCollectionCycleTracking(marketHour(startup));
   const startupStop = store.providerState().stop;
   if (startupStop?.status !== 403 && (!once || (startupStop?.retryAt ?? 0) <= startup)) {
     await waitUntil(startup + Math.floor(random() * (startupJitterMs + 1)));
@@ -42,7 +43,11 @@ export async function collectHours(
       if (stop?.status === 429) await waitUntil(Math.max(stop.retryAt, requestSpacingEnds(lastRequestAt)));
       continue;
     }
-    if (result === "complete" && marketHour(clock()) === hour) completed(hour);
+    const completedAt = clock();
+    if (result === "complete" && marketHour(completedAt) === hour) {
+      store.recordCompletedCollectionCycle(hour, completedAt);
+      completed(hour);
+    }
     await waitUntil(nextHour);
   }
 }

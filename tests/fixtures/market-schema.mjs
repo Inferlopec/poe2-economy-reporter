@@ -1,6 +1,11 @@
 import { deliverySchema } from "../../dist/fluxer/journal.js";
 
+export function removeCollectionCycleTables(db) {
+  db.exec("DROP TABLE completed_collection_cycles; DROP TABLE collection_cycle_tracking;");
+}
+
 export function removeLifecycleTables(db) {
+  removeCollectionCycleTables(db);
   db.exec(`DROP TABLE fluxer_command_cleanup;
     ALTER TABLE fluxer_delivery RENAME TO new_delivery;
     DROP INDEX fluxer_delivery_unknown;

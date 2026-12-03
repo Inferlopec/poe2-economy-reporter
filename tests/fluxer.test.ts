@@ -369,7 +369,7 @@ test("schema v1 is readable and upgrades without rewriting market data", async (
       assert.equal(store.delivery.get(api, bot, "missing"), null);
     } finally { store.close(); }
     const db = new DatabaseSync(path, {readOnly: true});
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 8);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 9);
     db.close();
   } finally {
     await rm(dir, {recursive: true, force: true});

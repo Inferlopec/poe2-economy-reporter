@@ -18,7 +18,7 @@ import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
-const schemaVersion = 8;
+const schemaVersion = 9;
 const busyTimeoutMs = 5_000;
 const schema = `
   CREATE TABLE current_league (
@@ -96,6 +96,18 @@ const schema = `
   ) STRICT, WITHOUT ROWID;
 
   CREATE INDEX observations_by_sample ON observations(sampleId);
+`;
+
+const collectionCycleSchema = `
+  CREATE TABLE collection_cycle_tracking (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    fromHour INTEGER NOT NULL
+  ) STRICT;
+
+  CREATE TABLE completed_collection_cycles (
+    hour INTEGER PRIMARY KEY,
+    completedAt INTEGER NOT NULL
+  ) STRICT;
 `;
 
 const providerSchema = `
@@ -231,6 +243,7 @@ export class MarketStore implements ProviderRequestJournal {
           }
           if (installed < 7) this.db.exec(providerSchema);
           if (installed < 8) this.db.exec(alertOutcomesSchema);
+          if (installed < 9) this.db.exec(collectionCycleSchema);
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
       }
@@ -398,6 +411,7 @@ export class MarketStore implements ProviderRequestJournal {
           DELETE FROM samples;
           DELETE FROM catalog;
           DELETE FROM polls;
+          DELETE FROM completed_collection_cycles;
         `);
         this.db.prepare(`INSERT OR REPLACE INTO current_league VALUES (1, ?, ?, ?, ?, ?)`)
           .run(selected.id, selected.name, (current?.generation ?? 0) + 1, health.checkedAt, startAt);
@@ -572,6 +586,30 @@ export class MarketStore implements ProviderRequestJournal {
       WHERE family IN ('exchange', 'stash') AND hour BETWEEN ? AND ? AND ${currentGeneration}
       ORDER BY endpoint, family, hour
     `).all(fromHour, toHour, league.generation, league.id) as unknown as SourceHealth[];
+  }
+
+  startCollectionCycleTracking(hour: number): void {
+    this.db.prepare(`INSERT INTO collection_cycle_tracking (singleton, fromHour) VALUES (1, ?)
+      ON CONFLICT DO NOTHING`).run(hour);
+  }
+
+  recordCompletedCollectionCycle(hour: number, completedAt: number): void {
+    this.db.prepare(`INSERT INTO completed_collection_cycles (hour, completedAt)
+      SELECT ?, ? FROM current_league WHERE singleton = 1
+      ON CONFLICT DO NOTHING`).run(hour, completedAt);
+  }
+
+  collectionCycleCoverage(fromHour: number, toHour: number, asOf: number) {
+    const completedByHour = new Map<number, number>();
+    if (this.installedSchema < 9) return { trackedFromHour: null, completedByHour };
+    const tracking = this.db.prepare(`SELECT fromHour FROM collection_cycle_tracking
+      WHERE singleton = 1 AND fromHour <= ?`).get(marketHour(asOf)) as
+      { fromHour: number } | undefined;
+    const rows = this.db.prepare(`SELECT hour, completedAt FROM completed_collection_cycles
+      WHERE hour BETWEEN ? AND ? AND completedAt <= ?`).iterate(fromHour, toHour, asOf) as
+      IterableIterator<{ hour: number; completedAt: number }>;
+    for (const { hour, completedAt } of rows) completedByHour.set(hour, completedAt);
+    return { trackedFromHour: tracking?.fromHour ?? null, completedByHour };
   }
 
   calibrationCatalog(league: CurrentLeague): Map<number, MarketItem> {

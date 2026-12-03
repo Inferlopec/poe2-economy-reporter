@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { removeCollectionCycleTables } from "./fixtures/market-schema.mjs";
 import { AlertRunner } from "../dist/alerts/runner.js";
 import { buildCalibrationReport } from "../dist/calibration/report.js";
 import { main } from "../dist/cli.js";
@@ -137,43 +138,52 @@ test("calibration-report returns valid JSON when no league is selected", () => {
     const report = buildCalibrationReport(store, marketConfig(), Date.UTC(2026, 11, 2, 12));
     assert.equal(report.reportSchemaVersion, 1);
     assert.equal(report.league, null);
-    assert.equal(report.storage.schemaVersion, 8);
+    assert.equal(report.storage.schemaVersion, 9);
   } finally {
     store.close();
   }
 });
 
-test("v7 database opens read-only with actualAlertOutcomes.available=false and upgrades cleanly to v8", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "reporter-cal-mig-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, "market.sqlite");
-  const now = Date.UTC(2026, 11, 2, 12, 5);
+test("v7 and v8 databases open read-only and upgrade without inventing collection completion", async t => {
+  for (const version of [7, 8]) {
+    await t.test(`schema v${version}`, async t => {
+      const dir = await mkdtemp(join(tmpdir(), "reporter-cal-mig-"));
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      const path = join(dir, "market.sqlite");
+      const now = Date.UTC(2026, 11, 2, 12, 5);
 
-  let store = new MarketStore(path);
-  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", now - 48 * HOUR));
-  save(store, league, runes, now, [["rune-a", 2, 500]]);
-  store.close();
+      let store = new MarketStore(path);
+      const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", now - 48 * HOUR));
+      save(store, league, runes, now, [["rune-a", 2, 500]]);
+      store.close();
 
-  const db = new DatabaseSync(path);
-  db.exec("DROP TABLE alert_outcomes; PRAGMA user_version = 7;");
-  db.close();
+      const db = new DatabaseSync(path);
+      removeCollectionCycleTables(db);
+      if (version === 7) db.exec("DROP TABLE alert_outcomes;");
+      db.exec(`PRAGMA user_version = ${version};`);
+      db.close();
 
-  const ro = new MarketStore(path, true);
-  try {
-    const v7Report = buildCalibrationReport(ro, marketConfig(), now);
-    assert.equal(v7Report.storage.schemaVersion, 7);
-    assert.equal(v7Report.actualAlertOutcomes?.available, false);
-  } finally {
-    ro.close();
-  }
+      const ro = new MarketStore(path, true);
+      try {
+        const report = buildCalibrationReport(ro, marketConfig(), now);
+        assert.equal(report.storage.schemaVersion, version);
+        assert.equal(report.actualAlertOutcomes?.available, version === 8);
+        assert.equal(report.alertSimulation?.cycleTrackingFromHour, null);
+      } finally {
+        ro.close();
+      }
 
-  store = new MarketStore(path);
-  try {
-    assert.equal(store.status(now).schemaVersion, 8);
-    const v8Report = buildCalibrationReport(store, marketConfig(), now);
-    assert.equal(v8Report.actualAlertOutcomes?.available, true);
-  } finally {
-    store.close();
+      store = new MarketStore(path);
+      try {
+        assert.equal(store.status(now).schemaVersion, 9);
+        const report = buildCalibrationReport(store, marketConfig(), now);
+        assert.equal(report.actualAlertOutcomes?.available, true);
+        assert.equal(report.alertSimulation?.cycleTrackingFromHour, null);
+        assert.equal([...store.observationsAt(league!, marketHour(now))].length, 1);
+      } finally {
+        store.close();
+      }
+    });
   }
 });
 
@@ -780,11 +790,12 @@ test("calibration-report uses full collection-cycle completion time for alert co
   const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef);
   const signal = new AbortController().signal;
 
+  store.startCollectionCycleTracking(marketHour(base - 7 * HOUR));
   for (let h = -7; h <= 7; h++) {
     const hourStart = base + h * HOUR;
     const divineEx = h < 0 ? 100 : h < 6 ? 150 : 200;
     const currencyAt = hourStart + 5 * 60_000;
-    const runesAt = h === 1 ? hourStart + 25 * 60_000 : hourStart + 10 * 60_000;
+    const runesAt = hourStart + 10 * 60_000;
 
     save(store, league, currency, currencyAt, [["divine", divineEx, null, "Divine Orb"]], {
       primary: "exalted",
@@ -792,7 +803,8 @@ test("calibration-report uses full collection-cycle completion time for alert co
     });
     save(store, league, runes, runesAt, [["steady-rune", 2, 500, "Steady Rune"]]);
 
-    clockRef.now = runesAt;
+    clockRef.now = h === 1 ? hourStart + 25 * 60_000 : runesAt;
+    store.recordCompletedCollectionCycle(marketHour(hourStart), clockRef.now);
     await runner.evaluate(marketHour(hourStart), signal);
   }
 
@@ -806,6 +818,46 @@ test("calibration-report uses full collection-cycle completion time for alert co
   assert.equal(base6h.totalConfirmed, actualRows.length);
   assert.equal(base6h.totalFired, 1);
   assert.equal(base6h.totalMessages, 1);
+});
+
+test("calibration-report uses interrupted cycles as price history only", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const start = Date.UTC(2026, 11, 1, 0, 5);
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", start))!;
+  const clockRef = { now: start };
+  const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef);
+  const signal = new AbortController().signal;
+  const startHour = marketHour(start);
+  store.startCollectionCycleTracking(startHour);
+
+  for (let h = 0; h <= 13; h++) {
+    const at = start + h * HOUR;
+    const hour = marketHour(at);
+    clockRef.now = at;
+    const rows: Array<[string, number, number]> = [["continuous", h < 6 ? 2 : 3, 500]];
+    if (h === 6 || h >= 12) rows.push(["partial-baseline", h === 6 ? 2 : 4, 500]);
+    save(store, league, runes, at, rows);
+    if (h === 6) continue;
+    store.recordCompletedCollectionCycle(hour, at);
+    await runner.evaluate(hour, signal);
+  }
+
+  const report = buildCalibrationReport(store, config, clockRef.now);
+  assert.equal(report.alertSimulation?.cycleTrackingFromHour, startHour);
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  const replayed = base6h.topExamples.map(example => [example.itemName, marketHour(Date.parse(example.at))]).sort();
+  assert.deepEqual(replayed, [["continuous", startHour + 8], ["partial-baseline", startHour + 13]]);
+  assert.deepEqual(deliveredKeys.map(({ key }) => Number(key.split("/")[2])), [startHour + 8, startHour + 13]);
+
+  const rolledAt = clockRef.now + HOUR;
+  const next = store.recordDiscovery(league, { id: "Next", name: "Next" }, null, health("leagues", "discovery", rolledAt));
+  assert.equal(next?.id, "Next");
+  assert.deepEqual(store.collectionCycleCoverage(startHour, marketHour(rolledAt), rolledAt), {
+    trackedFromHour: startHour,
+    completedByHour: new Map(),
+  });
 });
 
 test("calibration-report --days 1 matches AlertRunner on the trailing day of a multi-day high-movement fixture", async t => {

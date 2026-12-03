@@ -14,6 +14,7 @@ import { marketConfig } from "../dist/market-data/config.js";
 import { marketHour } from "../dist/market-data/model.js";
 import { PoeNinja } from "../dist/market-data/provider.js";
 import { collectHours } from "../dist/market-data/schedule.js";
+import { removeCollectionCycleTables } from "./fixtures/market-schema.mjs";
 import { MarketStore } from "../dist/market-data/store.js";
 import { HOUR } from "../dist/shared.js";
 
@@ -96,6 +97,7 @@ test("jitter applies only at startup and a live loop resumes eligible same-hour 
     const controller = new AbortController();
     const completed: number[] = [];
     await collectHours(store, harness.collector, false, controller.signal, hour => {
+      assert.equal(store.collectionCycleCoverage(hour, hour, harness.clock()).completedByHour.get(hour), harness.clock());
       completed.push(hour);
       controller.abort();
     }, harness.clock, harness.pause, () => 0.999999);
@@ -154,6 +156,9 @@ test("429 survives restart across UTC hours without duplicate observations or Al
     const current = store.currentLeague();
     assert.deepEqual([...store.observationsAt(current, oldHour)].map(row => row.source), ["Currency"]);
     assert.equal([...store.observationsAt(current, oldHour + 1)].length, 2);
+    const coverage = store.collectionCycleCoverage(oldHour, oldHour + 1, harness.clock());
+    assert.equal(coverage.trackedFromHour, oldHour);
+    assert.deepEqual([...coverage.completedByHour], [[oldHour + 1, harness.clock()]]);
     const db = new DatabaseSync(path, {readOnly: true});
     try { assert.deepEqual(db.prepare("SELECT hour FROM alert_ticks").all().map(row => row.hour), [oldHour + 1]); }
     finally { db.close(); }
@@ -165,6 +170,7 @@ test("missing or malformed Retry-After uses 300 seconds; 403 requires recovery a
   const initial = new MarketStore(path);
   initial.close();
   const old = new DatabaseSync(path);
+  removeCollectionCycleTables(old);
   old.exec("DROP TABLE alert_outcomes; DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 6");
   old.close();
   const legacyView = new MarketStore(path, true);
@@ -197,7 +203,7 @@ test("missing or malformed Retry-After uses 300 seconds; 403 requires recovery a
     await harness.pause(300_000);
   }
   assert.equal(await collector.collect(marketHour(start), signal), "paused");
-  assert.equal(store.status().schemaVersion, 8);
+  assert.equal(store.status().schemaVersion, 9);
   store.close();
 
   store = new MarketStore(path);

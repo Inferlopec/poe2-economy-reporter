@@ -83,6 +83,8 @@ docker compose exec reporter node dist/cli.js calibration-report > calibration.j
 docker compose exec reporter node dist/cli.js calibration-report --days 14 > calibration-14d.json
 ```
 
+The alert simulation uses recorded completions from the hourly scheduler starting at `alertSimulation.cycleTrackingFromHour` (UTC hour). Earlier cycle times are estimated from source checks. A null value means completion tracking has yet to start. Observations from interrupted cycles still contribute price history.
+
 Confirm that Market has one pinned welcome message. From a human Fluxer account, send an ordinary message followed by `!poe help` in the Market channel. Confirm that the bot replies once, removes the completed command, and leaves the ordinary message in place. If Chase is configured, confirm that its channel has one pinned watchlist index.
 
 ## poe.ninja collection and provider recovery
