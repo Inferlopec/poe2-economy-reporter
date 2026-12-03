@@ -1,4 +1,7 @@
 import type { AlertMovementSettings, AlertPriceGroup } from "../alerts/config.js";
+import { buildPriceAlertMessage } from "../alerts/presentation.js";
+import { rankPriceSignals } from "../alerts/signals.js";
+import type { AlertSignal, AlertSignalType } from "../alerts/signals.js";
 import type { AlertOutcomeKind, AlertOutcomeRow, AlertType } from "../alerts/store.js";
 import { DailySchedule } from "../daily/schedule.js";
 import { movementGroups } from "../market-analytics/config.js";
@@ -230,6 +233,15 @@ interface SimBucket {
   group: MarketGroup;
   confirmed: number;
   fired: number;
+}
+
+interface ConfirmedSim6h {
+  hour: number;
+  acquiredAt: number;
+  at: number;
+  leagueDay: number | null;
+  phase: string;
+  signal: AlertSignal;
 }
 
 const lexical = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -545,7 +557,7 @@ export function buildCalibrationReport(
       : leagueStartHour;
     const maxAgeHours = Math.ceil(config.analytics.maxAgeMs / HOUR);
     const lookbackHours = LOOKBACK_HOURS + maxAgeHours;
-    const lookbackFromHour = Math.max(0, fromHour - lookbackHours);
+    const dataFromHour = Math.max(0, leagueStartHour - lookbackHours);
     const totalHours = Math.max(0, toHour - fromHour + 1);
     const currentWarmup = currentLeagueWarmup(league, now, config.analytics);
 
@@ -569,7 +581,7 @@ export function buildCalibrationReport(
     }
 
     const samplesById = store.calibrationSamples(league, toHour);
-    const polls = store.calibrationPolls(league, lookbackFromHour, toHour);
+    const polls = store.calibrationPolls(league, dataFromHour, toHour);
     const validatedBySampleId = buildValidatedIndex(polls, samplesById);
     const extraSampleIds = new Set<number>();
     const sampleLookup = new Map<string, CalibrationSample>();
@@ -592,7 +604,7 @@ export function buildCalibrationReport(
         const sample = sampleLookup.get(
           `${sourceKey}\0${marketHour(poll.lastChangedAt)}\0${poll.lastChangedAt}`,
         );
-        if (sample && sample.hour < lookbackFromHour) extraSampleIds.add(sample.id);
+        if (sample && sample.hour < dataFromHour) extraSampleIds.add(sample.id);
       }
     }
 
@@ -634,7 +646,7 @@ export function buildCalibrationReport(
           httpDate: sample.httpDate,
         });
         if (slot.at - freshnessAt > config.analytics.maxAgeMs) return null;
-        if (sample.hour < lookbackFromHour) extraSampleIds.add(sample.id);
+        if (sample.hour < dataFromHour) extraSampleIds.add(sample.id);
         return { sample, validatedAt };
       });
       dailySourceState.set(sourceKey, states);
@@ -650,12 +662,12 @@ export function buildCalibrationReport(
     ) => {
       const timeline = buildItemTimeline(
         league, item, rows, samplesById, validatedBySampleId,
-        config.analytics.maxAgeMs, lookbackFromHour, toHour,
+        config.analytics.maxAgeMs, dataFromHour, toHour,
       );
       const stat = { item, hoursFresh: 0, hoursInTop5: 0, turnovers: [] as number[] };
       const seenHours = new Set<number>();
       for (const entry of timeline) {
-        if (entry.hour < lookbackFromHour || entry.hour > toHour || seenHours.has(entry.hour)) continue;
+        if (entry.hour < dataFromHour || entry.hour > toHour || seenHours.has(entry.hour)) continue;
         seenHours.add(entry.hour);
         const { valued } = entry;
         if (valued.divine === null || valued.activity?.kind !== "turnover" ||
@@ -673,7 +685,7 @@ export function buildCalibrationReport(
     };
     let bossItem: MarketItem | null = null;
     let bossRows: Array<{ hour: number; sampleId: number; price: number | null; activity: number | null }> = [];
-    for (const row of store.calibrationGroupedObservations(league, lookbackFromHour, toHour, extraIds, "boss_fragments")) {
+    for (const row of store.calibrationGroupedObservations(league, dataFromHour, toHour, extraIds, "boss_fragments")) {
       if (bossItem && bossItem.key !== row.item.key) {
         processBossItem(bossItem, bossRows);
         bossRows = [];
@@ -724,6 +736,8 @@ export function buildCalibrationReport(
       totalConfirmed: 0,
       totalFired: 0,
       firedDeliveryKeys: new Set<string>(),
+      confirmedByHour: new Map<number, ConfirmedSim6h[]>(),
+      quotaSuppressedDays: { currency: new Set<string>(), item: new Set<string>() },
       buckets: new Map<string, SimBucket>(),
       dailyMessages: new Map<string, { currency: Set<string>; item: Set<string> }>(
         evaluatedDays.map((day) => [day, { currency: new Set<string>(), item: new Set<string>() }]),
@@ -767,7 +781,7 @@ export function buildCalibrationReport(
       if (!group) return;
       const timeline = buildItemTimeline(
         league, item, rows, samplesById, validatedBySampleId,
-        config.analytics.maxAgeMs, lookbackFromHour, toHour,
+        config.analytics.maxAgeMs, dataFromHour, toHour,
       );
       if (!timeline.length) return;
 
@@ -823,11 +837,10 @@ export function buildCalibrationReport(
         }
       }
 
-      // Hourly 6h and 24h alert simulation (changed observations in [lookbackFromHour, toHour], recorded in [fromHour, toHour]).
+      // Hourly 6h and 24h alert simulation (changed observations in [dataFromHour, toHour], recorded in [fromHour, toHour]).
       const settings = alertSettings(config.alerts, item);
-      const signalType: AlertType = group === "core_currency" ? "currency_rate" : "item_price";
+      const signalType: AlertSignalType = group === "core_currency" ? "currency_rate" : "item_price";
       const priors6h = SCALES_6H.map((): ConfirmationState | null => null);
-      const lastFired6h = SCALES_6H.map((): number | null => null);
       const priors24h = SCALES_24H.map((): ConfirmationState | null => null);
       const lastFired24h = SCALES_24H.map((): number | null => null);
       let lastBase6hConfirmedAt: number | null = null;
@@ -840,7 +853,7 @@ export function buildCalibrationReport(
           windowEntries.shift();
         }
 
-        if (entry.validatedAt === undefined && entry.hour >= lookbackFromHour && entry.hour <= toHour) {
+        if (entry.validatedAt === undefined && entry.hour >= dataFromHour && entry.hour <= toHour) {
           const inReportWindow = entry.hour >= fromHour;
           const acquiredAt = entry.valued.observation.fetchedAt;
           const warmup = leagueWarmup(league.id, { leagueId: league.id, at: league.selectedAt }, acquiredAt, config.analytics.warmup);
@@ -870,48 +883,37 @@ export function buildCalibrationReport(
           for (let i = 0; i < SCALES_6H.length; i++) {
             const sim = sim6h[i]!;
             const prior = priors6h[i]!;
-            if (eligible6h && alertThresholdExceedance(change6h, settings, mult * sim.scale) !== null) {
-              const dir: -1 | 1 = change6h.absolute > 0 ? 1 : -1;
+            const priority = eligible6h ? alertThresholdExceedance(change6h, settings, mult * sim.scale) : null;
+            if (priority !== null) {
+              const dir: -1 | 1 = change6h!.absolute > 0 ? 1 : -1;
               const activePrior = prior && prior.hour === entry.hour - 1 ? prior : null;
               if (activePrior && activePrior.phase === phase &&
                   activePrior.direction === dir && entry.at > activePrior.observedAt) {
                 if (sim.scale === 1.0) lastBase6hConfirmedAt = entry.at;
-                const fired = lastFired6h[i] === null || acquiredAt - lastFired6h[i]! >= settings.cooldownMs;
-                if (fired) lastFired6h[i] = acquiredAt;
-                if (inReportWindow) {
-                  sim.totalConfirmed++;
-                  if (fired) {
-                    sim.totalFired++;
-                    const deliveryKey = `alert/${league.generation}/${entry.hour}/${signalType}`;
-                    sim.firedDeliveryKeys.add(deliveryKey);
-                    let dayEntry = sim.dailyMessages.get(localDay);
-                    if (!dayEntry) {
-                      dayEntry = { currency: new Set<string>(), item: new Set<string>() };
-                      sim.dailyMessages.set(localDay, dayEntry);
-                    }
-                    if (signalType === "currency_rate") dayEntry.currency.add(deliveryKey);
-                    else dayEntry.item.add(deliveryKey);
-                    pushTopExample(sim.examples, {
-                      at: formatIso(entry.at),
-                      localDay,
-                      leagueDay: warmup.leagueDay,
-                      phase,
-                      group,
-                      type: signalType,
-                      itemName: item.name,
-                      variant: item.variant,
-                      direction: dir,
-                      quote: current.quote,
-                      prevPrice: round(change6h.reference.price),
-                      currPrice: round(change6h.current.price),
-                      percent: round(change6h.percent, 2),
-                      absolute: round(change6h.absolute),
-                      activityKind: entry.valued.activity?.kind ?? null,
-                      activityValue: entry.valued.activity ? round(entry.valued.activity.value) : null,
-                    }, MAX_SIMULATION_EXAMPLES);
-                  }
-                  addBucket(sim.buckets, phase, group, fired);
-                }
+                const alertSignal: AlertSignal = {
+                  key: item.key,
+                  group,
+                  item,
+                  change: change6h!,
+                  activity: entry.valued.activity,
+                  direction: dir,
+                  priority,
+                  minPercent: settings.minPercent * mult * sim.scale,
+                  minAbsolute: settings.minAbsolute,
+                  cooldownMs: settings.cooldownMs,
+                  observedAt: entry.at,
+                  type: signalType,
+                };
+                let entries = sim.confirmedByHour.get(entry.hour);
+                if (!entries) { entries = []; sim.confirmedByHour.set(entry.hour, entries); }
+                entries.push({
+                  hour: entry.hour,
+                  acquiredAt,
+                  at: entry.at,
+                  leagueDay: warmup.leagueDay,
+                  phase,
+                  signal: alertSignal,
+                });
               }
               priors6h[i] = !prior || entry.at > prior.observedAt
                 ? { hour: entry.hour, phase, direction: dir, observedAt: entry.at }
@@ -983,7 +985,7 @@ export function buildCalibrationReport(
 
     let currentItem: MarketItem | null = null;
     let currentRows: Array<{ hour: number; sampleId: number; price: number | null; activity: number | null }> = [];
-    for (const row of store.calibrationGroupedObservations(league, lookbackFromHour, toHour, extraIds)) {
+    for (const row of store.calibrationGroupedObservations(league, dataFromHour, toHour, extraIds)) {
       if (currentItem && currentItem.key !== row.item.key) {
         processGroupedItem(currentItem, currentRows);
         currentRows = [];
@@ -992,6 +994,121 @@ export function buildCalibrationReport(
       currentRows.push(row);
     }
     if (currentItem) processGroupedItem(currentItem, currentRows);
+
+    // Stage B: Chronological 6h alert replay (cooldown -> rank & message cap -> daily quota -> start cooldown).
+    const alertMessageOptions = { timezone: config.daily.timezone, colors: config.alerts.colors };
+    const priceTypes: readonly AlertSignalType[] = ["currency_rate", "item_price"];
+    for (const sim of sim6h) {
+      const cooldownUntil = new Map<string, number>();
+      const usedQuotaByDay = new Map<string, { currency_rate: number; item_price: number }>();
+      const sortedHours = [...sim.confirmedByHour.keys()].sort((a, b) => a - b);
+      for (const hour of sortedHours) {
+        const inReportWindow = hour >= fromHour && hour <= toHour;
+        const hourEntries = sim.confirmedByHour.get(hour)!;
+        for (const type of priceTypes) {
+          const byType = hourEntries.filter((entry) => entry.signal.type === type);
+          if (!byType.length) continue;
+          const tickAt = byType.reduce((max, entry) => Math.max(max, entry.acquiredAt), 0);
+          const localDay = dayFormatter.format(tickAt);
+          const available: ConfirmedSim6h[] = [];
+          for (const entry of byType) {
+            if ((cooldownUntil.get(entry.signal.key) ?? -Infinity) <= tickAt) {
+              available.push(entry);
+            } else if (inReportWindow) {
+              sim.totalConfirmed++;
+              addBucket(sim.buckets, entry.phase, entry.signal.group, false);
+            }
+          }
+          if (!available.length) continue;
+
+          let includedEntries: ConfirmedSim6h[];
+          let overflowEntries: ConfirmedSim6h[];
+          if (available.length === 1) {
+            includedEntries = available;
+            overflowEntries = [];
+          } else {
+            const ranked = rankPriceSignals(available.map((e) => e.signal), config.analytics.weights);
+            const includedKeys = new Set(
+              buildPriceAlertMessage(ranked, league, alertMessageOptions).included.map((s) => s.key),
+            );
+            includedEntries = [];
+            overflowEntries = [];
+            for (const entry of available) {
+              if (includedKeys.has(entry.signal.key)) includedEntries.push(entry);
+              else overflowEntries.push(entry);
+            }
+          }
+
+          const budget = type === "currency_rate"
+            ? config.alerts.dailyBudgets.currencyRate
+            : config.alerts.dailyBudgets.itemPrice;
+          let dayUsed = usedQuotaByDay.get(localDay);
+          if (!dayUsed) {
+            dayUsed = { currency_rate: 0, item_price: 0 };
+            usedQuotaByDay.set(localDay, dayUsed);
+          }
+          if (dayUsed[type] >= budget) {
+            if (inReportWindow) {
+              if (type === "currency_rate") sim.quotaSuppressedDays.currency.add(localDay);
+              else sim.quotaSuppressedDays.item.add(localDay);
+              for (const entry of available) {
+                sim.totalConfirmed++;
+                addBucket(sim.buckets, entry.phase, entry.signal.group, false);
+              }
+            }
+            continue;
+          }
+          if (!includedEntries.length) continue;
+
+          dayUsed[type]++;
+          for (const entry of includedEntries) {
+            cooldownUntil.set(entry.signal.key, tickAt + entry.signal.cooldownMs);
+            if (inReportWindow) {
+              sim.totalConfirmed++;
+              sim.totalFired++;
+              addBucket(sim.buckets, entry.phase, entry.signal.group, true);
+              const change6h = entry.signal.change;
+              pushTopExample(sim.examples, {
+                at: formatIso(entry.at),
+                localDay,
+                leagueDay: entry.leagueDay,
+                phase: entry.phase,
+                group: entry.signal.group,
+                type,
+                itemName: entry.signal.item.name,
+                variant: entry.signal.item.variant,
+                direction: entry.signal.direction,
+                quote: change6h.current.quote,
+                prevPrice: round(change6h.reference.price),
+                currPrice: round(change6h.current.price),
+                percent: round(change6h.percent, 2),
+                absolute: round(change6h.absolute),
+                activityKind: entry.signal.activity?.kind ?? null,
+                activityValue: entry.signal.activity ? round(entry.signal.activity.value) : null,
+              }, MAX_SIMULATION_EXAMPLES);
+            }
+          }
+          for (const entry of overflowEntries) {
+            if (inReportWindow) {
+              sim.totalConfirmed++;
+              addBucket(sim.buckets, entry.phase, entry.signal.group, false);
+            }
+          }
+          if (inReportWindow) {
+            const deliveryKey = `alert/${league.generation}/${hour}/${type}`;
+            sim.firedDeliveryKeys.add(deliveryKey);
+            let dayEntry = sim.dailyMessages.get(localDay);
+            if (!dayEntry) {
+              dayEntry = { currency: new Set<string>(), item: new Set<string>() };
+              sim.dailyMessages.set(localDay, dayEntry);
+            }
+            if (type === "currency_rate") dayEntry.currency.add(deliveryKey);
+            else dayEntry.item.add(deliveryKey);
+          }
+        }
+      }
+      sim.confirmedByHour.clear();
+    }
 
     const outcomes = store.alerts.outcomes(league.generation, fromHour, toHour);
     const sortBuckets = (buckets: Map<string, SimBucket>) => [...buckets.values()]
@@ -1065,8 +1182,8 @@ export function buildCalibrationReport(
               daysEvaluated: evaluatedDays.length,
               currencyMessagesPerDay: quantiles(currencyPerDay),
               itemMessagesPerDay: quantiles(itemPerDay),
-              currencyDaysOverBudget: currencyPerDay.filter((count) => count > config.alerts.dailyBudgets.currencyRate).length,
-              itemDaysOverBudget: itemPerDay.filter((count) => count > config.alerts.dailyBudgets.itemPrice).length,
+              currencyDaysOverBudget: sim.quotaSuppressedDays.currency.size,
+              itemDaysOverBudget: sim.quotaSuppressedDays.item.size,
             },
             topExamples: sim.examples,
           };

@@ -657,3 +657,115 @@ test("calibration-report reflects reconciled delivery states (sent and deleted) 
     ro.close();
   }
 });
+
+test("calibration-report does not start cooldown on quota-rejected signals (parity with AlertRunner across midnight)", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  // 2026-12-01 13:05 UTC = 15:05 Europe/Riga. h=7 is 22:05 Riga, h=8 is 23:05 Riga, h=9 is 00:05 Riga (2026-12-02).
+  const start = Date.UTC(2026, 11, 1, 13, 5);
+  const clockRef = { now: start };
+  const config = marketConfig({
+    league_warmup: { skip_for_league_id: "Trade" },
+    alerts: { daily_budgets: { item_price: 1 } },
+  });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", start));
+  const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef);
+  const signal = new AbortController().signal;
+
+  for (let h = 0; h <= 9; h++) {
+    const at = start + h * HOUR;
+    clockRef.now = at;
+    const priceA = h >= 6 ? 3 : 2;
+    const priceB = h >= 7 ? 3 : 2;
+    save(store, league, runes, at, [
+      ["item-a", priceA, 500, "Item A"],
+      ["item-b", priceB, 500, "Item B"],
+    ]);
+    await runner.evaluate(marketHour(at), signal);
+  }
+
+  assert.deepEqual(deliveredKeys.map(d => d.day), ["2026-12-01", "2026-12-02"]);
+  const actualRows = store.alerts.outcomes(league!.generation, marketHour(start), marketHour(clockRef.now))!;
+  assert.equal(actualRows.filter(r => r.outcome === "sent").length, 2);
+  assert.equal(actualRows.filter(r => r.outcome === "quota").length, 1);
+
+  const report = buildCalibrationReport(store, config, clockRef.now);
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  assert.equal(base6h.totalConfirmed, actualRows.length);
+  assert.equal(base6h.totalFired, 2);
+  assert.equal(base6h.totalMessages, 2);
+  assert.equal(base6h.quotaPressure.daysEvaluated, 2);
+  assert.equal(base6h.quotaPressure.itemMessagesPerDay.min, 1);
+  assert.equal(base6h.quotaPressure.itemMessagesPerDay.max, 1);
+  assert.equal(base6h.quotaPressure.itemDaysOverBudget, 1);
+  assert.deepEqual(
+    base6h.topExamples.map(e => [e.itemName, e.localDay]).sort(),
+    [["Item A", "2026-12-01"], ["Item B", "2026-12-02"]],
+  );
+});
+
+test("calibration-report --days preserves long active cooldowns from earlier league history", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const start = Date.UTC(2026, 11, 1, 0, 5);
+  const clockRef = { now: start };
+  const config = marketConfig({
+    league_warmup: { skip_for_league_id: "Trade" },
+    alerts: { groups: { socketables: { cooldown_hours: 72 } } },
+  });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", start));
+  const { runner, getPosts } = makeAlertHarness(store, config, clockRef);
+  const signal = new AbortController().signal;
+
+  for (let h = 0; h <= 75; h++) {
+    const at = start + h * HOUR;
+    clockRef.now = at;
+    // Fires at h=8 (starts 72h cooldown until h=80), then spikes again at h=70..71 inside --days 1 (h=52..75).
+    const price = h < 7 ? 2 : h < 70 ? 3 : 5;
+    save(store, league, runes, at, [["long-cd-rune", price, 500, "Long Cooldown Rune"]]);
+    await runner.evaluate(marketHour(at), signal);
+  }
+
+  assert.equal(getPosts(), 1);
+  const report = buildCalibrationReport(store, config, clockRef.now, { days: 1 });
+  const actualLastDay = store.alerts.outcomes(league!.generation, report.window!.fromHour, report.window!.toHour)!;
+  assert.equal(actualLastDay.length, 5);
+  assert.ok(actualLastDay.every(r => r.outcome === "cooldown"));
+
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  assert.equal(base6h.totalConfirmed, actualLastDay.length);
+  assert.equal(base6h.totalFired, 0);
+  assert.equal(base6h.totalMessages, 0);
+});
+
+test("calibration-report replays message_limit overflow across hours with AlertRunner parity", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const start = Date.UTC(2026, 11, 1, 0, 5);
+  const clockRef = { now: start };
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", start));
+  const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef);
+  const signal = new AbortController().signal;
+  const names = Array.from({ length: 12 }, (_, i) => [`overflow-${i + 1}`, `Overflow ${String(i + 1).padStart(2, "0")}`] as const);
+
+  for (let h = 0; h <= 8; h++) {
+    const at = start + h * HOUR;
+    clockRef.now = at;
+    const price = h < 6 ? 2 : 3;
+    save(store, league, runes, at, names.map(([id, label]) => [id, price, 500, label]));
+    await runner.evaluate(marketHour(at), signal);
+  }
+
+  const actualRows = store.alerts.outcomes(league!.generation, marketHour(start), marketHour(clockRef.now))!;
+  assert.equal(deliveredKeys.length, 2);
+  assert.equal(actualRows.filter(r => r.outcome === "sent").length, 12);
+  assert.equal(actualRows.filter(r => r.outcome === "message_limit").length, 2);
+  assert.equal(actualRows.filter(r => r.outcome === "cooldown").length, 10);
+
+  const report = buildCalibrationReport(store, config, clockRef.now);
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  assert.equal(base6h.totalConfirmed, actualRows.length);
+  assert.equal(base6h.totalFired, 12);
+  assert.equal(base6h.totalMessages, 2);
+});
