@@ -169,7 +169,16 @@ export interface CalibrationSample {
   etag: string | null;
   fingerprint: string;
   priceUnit: string | null;
-  rates: ReadonlyMap<string, number>;
+  divineRate: number | null;
+  exaltedRate: number | null;
+}
+
+export interface CalibrationSampleRef {
+  id: number;
+  endpoint: string;
+  family: MarketItem["family"];
+  hour: number;
+  fetchedAt: number;
 }
 
 export interface CalibrationRawObservation {
@@ -215,6 +224,7 @@ export class MarketStore implements ProviderRequestJournal {
   private readonly putSample: StatementSync;
   private readonly putRate: StatementSync;
   private readonly putObservation: StatementSync;
+  private readonly getCalibrationSample: StatementSync;
 
   constructor(path: string, readOnly = false, retention?: RetentionConfig) {
     this.db = new DatabaseSync(path, { readOnly, timeout: busyTimeoutMs });
@@ -279,6 +289,13 @@ export class MarketStore implements ProviderRequestJournal {
       `);
       this.putRate = this.db.prepare("INSERT INTO sample_rates VALUES (?, ?, ?)");
       this.putObservation = this.db.prepare("INSERT INTO observations VALUES (?, ?, ?, ?, ?)");
+      this.getCalibrationSample = this.db.prepare(`
+        SELECT s.id, s.endpoint, s.family, s.hour, s.fetchedAt, s.httpDate, s.cacheAgeSeconds,
+          s.etag, s.fingerprint, s.priceUnit,
+          (SELECT unitsPerPrimary FROM sample_rates WHERE sampleId = s.id AND quote = 'divine') AS divineRate,
+          (SELECT unitsPerPrimary FROM sample_rates WHERE sampleId = s.id AND quote = 'exalted') AS exaltedRate
+        FROM samples s WHERE s.id = ? AND ${currentGeneration}
+      `);
     } catch (error) {
       this.db.close();
       throw error;
@@ -553,29 +570,17 @@ export class MarketStore implements ProviderRequestJournal {
     return new Map(rows.map(({ quote, unitsPerPrimary }) => [quote, unitsPerPrimary]));
   }
 
-  calibrationSamples(league: CurrentLeague, toHour: number): Map<number, CalibrationSample> {
-    const sampleRows = this.db.prepare(`
-      SELECT id, endpoint, family, hour, fetchedAt, httpDate, cacheAgeSeconds, etag, fingerprint, priceUnit
-      FROM samples WHERE hour <= ? AND ${currentGeneration}
-      ORDER BY id
-    `).all(toHour, league.generation, league.id) as unknown as Omit<CalibrationSample, "rates">[];
-    const rateRows = this.db.prepare(`
-      SELECT r.sampleId, r.quote, r.unitsPerPrimary
-      FROM sample_rates r JOIN samples s ON s.id = r.sampleId
-      WHERE s.hour <= ? AND ${currentGeneration}
-    `).all(toHour, league.generation, league.id) as {
-      sampleId: number; quote: string; unitsPerPrimary: number;
-    }[];
-    const ratesBySample = new Map<number, Map<string, number>>();
-    for (const { sampleId, quote, unitsPerPrimary } of rateRows) {
-      let map = ratesBySample.get(sampleId);
-      if (!map) { map = new Map(); ratesBySample.set(sampleId, map); }
-      map.set(quote, unitsPerPrimary);
-    }
-    return new Map(sampleRows.map((row) => [
-      row.id,
-      { ...row, rates: ratesBySample.get(row.id) ?? new Map<string, number>() },
-    ]));
+  *calibrationSampleTimeline(league: CurrentLeague, toHour: number): IterableIterator<CalibrationSampleRef> {
+    const rows = this.db.prepare(`
+      SELECT s.id, s.endpoint, s.family, s.hour, s.fetchedAt
+      FROM samples s WHERE s.hour <= ? AND ${currentGeneration}
+      ORDER BY s.hour, s.id
+    `).iterate(toHour, league.generation, league.id) as IterableIterator<CalibrationSampleRef>;
+    yield* rows;
+  }
+
+  calibrationSample(league: CurrentLeague, sampleId: number): CalibrationSample | null {
+    return this.getCalibrationSample.get(sampleId, league.generation, league.id) as unknown as CalibrationSample | undefined ?? null;
   }
 
   calibrationPolls(league: CurrentLeague, fromHour: number, toHour: number): SourceHealth[] {
@@ -630,7 +635,9 @@ export class MarketStore implements ProviderRequestJournal {
       FROM samples s
       JOIN observations o ON o.sampleId = s.id
       JOIN catalog c ON c.id = o.itemId
-      WHERE s.hour BETWEEN ? AND ? AND c.marketGroup IS NOT NULL AND ${currentGeneration}
+      WHERE s.hour BETWEEN ? AND ? AND c.marketGroup IS NOT NULL
+        AND ? = (SELECT generation FROM current_league WHERE singleton = 1)
+        AND ? = (SELECT id FROM current_league WHERE singleton = 1)
       ORDER BY s.hour, s.id
     `).iterate(fromHour, toHour, league.generation, league.id) as IterableIterator<CalibrationRawObservation>;
     yield* rows;

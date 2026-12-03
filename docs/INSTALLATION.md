@@ -10,12 +10,12 @@ This guide installs the Fluxer release candidate using the deployment files from
 
 ## Download the tagged deployment files
 
-Create an empty directory for this installation, then download the compose file and templates from the release tag. Use `v0.4.0-rc.2` for every file.
+Once RC3 is published, create an empty directory for this installation and download the compose file and templates from the release tag. Use `v0.4.0-rc.3` for every file.
 
 ```sh
 mkdir poe2-economy-reporter
 cd poe2-economy-reporter
-VERSION=v0.4.0-rc.2
+VERSION=v0.4.0-rc.3
 BASE="https://raw.githubusercontent.com/Inferlopec/poe2-economy-reporter/${VERSION}"
 curl -fSLo compose.yaml "$BASE/compose.yaml"
 curl -fSLo .env.example "$BASE/.env.example"
@@ -24,7 +24,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-The compose file pins `ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.2` and `linux/amd64`. Confirm that the release image is available before starting:
+The compose file pins `ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.3` and `linux/amd64`. Confirm that the release image is available before starting:
 
 ```sh
 docker compose pull
@@ -85,6 +85,10 @@ docker compose exec reporter node dist/cli.js calibration-report --days 14 > cal
 
 The alert simulation uses recorded completions from the hourly scheduler starting at `alertSimulation.cycleTrackingFromHour` (UTC hour). Earlier cycle times are estimated from source checks. A null value means completion tracking has yet to start. Observations from interrupted cycles still contribute price history.
 
+`--days` limits the reported window. The replay still reconstructs alert state from league selection. Each 6h grid reports message counts in `cooldownTiming`: `delivered` uses the recorded delivery time, `attempted` uses the time of an ambiguous attempt, and `estimated` uses the evaluation time. Recorded timing applies at 1.0× when the reconstructed batch matches the journal batch. Sensitivity runs and older batches without matching receipts use estimated timing. Use `actualAlertOutcomes` for the recorded delivery and suppression results.
+
+The command runs its read-only replay in a short-lived worker with a bounded V8 heap. The main reporter continues to collect while the replay reads a consistent SQLite snapshot.
+
 Confirm that Market has one pinned welcome message. From a human Fluxer account, send an ordinary message followed by `!poe help` in the Market channel. Confirm that the bot replies once, removes the completed command, and leaves the ordinary message in place. If Chase is configured, confirm that its channel has one pinned watchlist index.
 
 ## poe.ninja collection and provider recovery
@@ -139,6 +143,14 @@ docker compose up -d
 Use plain `docker compose down` when you need to remove the container and keep its volume. The `-v` flag removes the volume.
 
 The standard Compose service rotates its Docker JSON logs at 10 MB per file and keeps up to three files. Apply the updated Compose file with `docker compose up -d` to recreate the reporter while keeping the SQLite volume.
+
+## Upgrade from 0.4.0-rc.2
+
+Follow [Restart, update, and back up](#restart-update-and-back-up). Stop RC2 and preserve the complete backup separately before starting RC3 with the tagged Compose file. Keep the existing Compose project name, data volume, `.env`, and optional YAML mount. The first writable open updates SQLite from v7 to v9 in a transaction and preserves collected history and delivery state. Historical hours keep their original evidence coverage.
+
+RC2 requires SQLite v7. To roll back, stop RC3, keep its v9 data in a separate backup, restore the complete pre-upgrade v7 backup into an empty data volume, and start RC2 with its tagged Compose file against that restored volume. The restored data includes writes up to the time of the pre-upgrade backup.
+
+For the standalone collector, use `docker compose -f compose.market.yaml`, service `market`, and the existing `market-data` volume for the same procedure.
 
 ## Upgrade from 0.4.0-rc.1
 

@@ -36,7 +36,7 @@ flowchart LR
 
 ## Installation and operation
 
-Follow the [installation guide](docs/INSTALLATION.md) for the image-based Docker Compose setup, least-privilege Fluxer permissions, configuration preflight, upgrades, health checks, diagnostics, and recovery. The default Compose file uses the pinned `0.4.0-rc.2` Linux/amd64 image. A separate overlay is available for source builds and development.
+Follow the [installation guide](docs/INSTALLATION.md) for the image-based Docker Compose setup, least-privilege Fluxer permissions, configuration preflight, upgrades, health checks, diagnostics, and recovery. The default Compose file pins the `0.4.0-rc.3` Linux/amd64 image for release. A separate overlay is available for source builds during release preparation and development.
 
 ## Daily report
 

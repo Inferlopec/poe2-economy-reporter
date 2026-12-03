@@ -18,7 +18,7 @@ The 0.4.0 release requires M1–M7, M9 and M10, with the live alert follow-up be
 | M7 | Market Alerts | M2, M3, M6 | Implemented, live follow-up after deployment |
 | M8 | [Mechanic Activity](#m8--mechanic-activity) | M1, M2, M7 | Deferred beyond 0.4.0 |
 | M9 | Lifecycle & Retention | M4–M7 | Complete |
-| M10 | Release | M1–M7, M9 | 0.4.0-rc.2 published; stable release pending |
+| M10 | Release | M1–M7, M9 | 0.4.0-rc.3 candidate, stable release pending |
 | M11 | [poe.ninja API use and documentation audit](#m11--poeninja-api-use-and-documentation-audit) | M1, M9 | Complete |
 
 Dependencies indicate functional prerequisites, not permission to delay safety-critical behavior. Design idempotency, timestamps, league isolation, configuration validation and message ownership into the first relevant milestone; M9 hardens and integrates their lifecycle behavior rather than introducing them for the first time.
@@ -55,6 +55,8 @@ The installed storage probe confirmed reclamation for 100 ordinary Chase PNG rep
 **Goal:** complete, deployable Fluxer-only 0.4.0 with evidence of correctness and documented limitations.
 
 RC2 publication and the RC1-to-RC2 SQLite upgrade are recorded in the [0.4.0-rc.2 readiness report](verification/2026-12-02-release-candidate-2.md). The [0.4.0-rc.1 readiness report](verification/2026-12-01-release-candidate.md) records the first candidate. See the [installation guide](INSTALLATION.md) for setup and upgrade steps.
+
+The [0.4.0-rc.3 readiness report](verification/2026-12-03-release-candidate-3.md) records the local image, the RC2 upgrade and rollback, the replay benchmark, and installed Fluxer checks.
 
 ### Work
 

@@ -10,6 +10,7 @@ These records preserve dated test runs, live-service probes, and measured benchm
 - [M9 lifecycle and retention (2026-12-01)](2026-12-01-lifecycle-retention.md) — cleanup, rollover, SQLite benchmarks, and the Fluxer attachment storage gate.
 - [0.4.0-rc.1 release readiness (2026-12-01)](2026-12-01-release-candidate.md) — local image, clean Compose installation, recovery and release follow-up.
 - [0.4.0-rc.2 release readiness (2026-12-02)](2026-12-02-release-candidate-2.md) — publication, clean GHCR installation, and SQLite upgrade from RC1.
+- [0.4.0-rc.3 release readiness (2026-12-03)](2026-12-03-release-candidate-3.md) — local image, RC2 upgrade and rollback, calibration performance and installed Fluxer checks.
 - [M11 provider safeguards and documentation (2026-12-02)](2026-12-02-provider-maintenance.md) — request policy, restart and migration, synthetic fixtures, and link audit.
 
 Current external contracts and repeatable procedures are in [integration guides](../integrations/README.md).

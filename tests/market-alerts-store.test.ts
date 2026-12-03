@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { AlertStore, alertOutcomesSchema, alertSchema } from "../dist/alerts/store.js";
+import type { AlertOutcomeKind } from "../dist/alerts/store.js";
 import { deliverySchema, DeliveryJournal } from "../dist/fluxer/journal.js";
 
 const target = {instance: "https://fluxer.example/api", bot: "100", guild: "101", channel: "102"};
@@ -161,17 +162,30 @@ test("active cooldown survives quota-day pruning across midnight", () => {
   } finally { db.close(); }
 });
 
-test("hourly maintenance clears a settled prior-day Alert reservation without losing delivery ownership", () => {
+test("current-league replay reservation survives day pruning and rollover releases the old generation", () => {
   const {db, store, journal} = open();
+  db.exec(alertOutcomesSchema);
   try {
     confirm(store);
     const intent = reserve(store);
     assert.equal(intent.state, "reserved");
     journalAttempt(journal, intent.key, 1100, "sent");
+    store.recordOutcomes(1, 11, day, "Established", 1200, [{
+      type: "currency_rate", marketGroup: "core_currency", signalKey: "currency/divine",
+      itemName: "Divine Orb", variant: null, direction: 1, quote: "exalted",
+      prevPrice: 400, currPrice: 500, percent: 25, absolute: 100,
+      activityKind: null, activityValue: null, outcome: "sent",
+    }]);
     const settledAt = 1200 + 6 * 60 * 60_000;
     store.expireReservations(settledAt, day);
     assert.equal(db.prepare("SELECT count(*) AS count FROM alert_reservations").get().count, 1);
     store.expireReservations(settledAt, "2026-12-02");
+    assert.equal(db.prepare("SELECT count(*) AS count FROM alert_reservations").get().count, 1);
+    assert.equal(journal.get(target.instance, target.bot, intent.key)?.state, "sent");
+    assert.deepEqual(store.replayDeliveries(1, 11, 11), [{hour: 11, type: "currency_rate", state: "sent",
+      attemptedAt: 1100, deliveredAt: 1100 + 100, signalKeys: ["currency/divine"]}]);
+    db.prepare("UPDATE current_league SET generation = 2").run();
+    store.expireReservations(settledAt, "2026-12-03");
     assert.equal(db.prepare("SELECT count(*) AS count FROM alert_reservations").get().count, 0);
     assert.equal(journal.get(target.instance, target.bot, intent.key)?.state, "sent");
   } finally { db.close(); }
@@ -320,4 +334,46 @@ test("AlertStore.outcomes and syncReconciledOutcomes reflect reconciled sent and
     }]);
     assert.equal(store.outcomes(1, 13, 13)?.[0]?.outcome, "sent");
   } finally { db.close(); }
+});
+
+test("replay deliveries return exact scoped batch timing and only recorded sent or unknown membership", () => {
+  const {db, store, journal} = open(":memory:", false);
+  db.exec(`CREATE TABLE current_league (singleton INTEGER PRIMARY KEY, id TEXT NOT NULL, generation INTEGER NOT NULL);
+    INSERT INTO current_league VALUES (1, 'league', 1); ${deliverySchema} ${alertSchema} ${alertOutcomesSchema}`);
+  try {
+    confirm(store, "item-a", 10, "established");
+    const result = reserve(store, 11, "item_price", ["item-a"], 1000, 5);
+    assert.equal(result.state, "reserved");
+    if (result.state !== "reserved") return;
+    journalAttempt(journal, result.key, 1100);
+    const outcome = (signalKey: string, value: AlertOutcomeKind) => ({
+      type: "item_price" as const, marketGroup: "socketables", signalKey,
+      itemName: signalKey, variant: null, direction: 1 as const, quote: "divine" as const,
+      prevPrice: 2, currPrice: 4, percent: 100, absolute: 2,
+      activityKind: null, activityValue: null, outcome: value,
+    });
+    store.recordOutcomes(1, 11, day, "established", 1200, [
+      outcome("item-a", "unknown"), outcome("item-overflow", "message_limit"),
+    ]);
+
+    // A same-key delivery owned by another instance/bot cannot resolve this reservation.
+    const other = {instance: "https://other.example/api", bot: "200", guild: "201", channel: "202"};
+    journal.reserve(other.instance, other.bot, {key: result.key, guild: other.guild, channel: other.channel,
+      digest: "other", nonce: "other-nonce", eligibleUntil: 61_000, requestedAt: 1000});
+    journal.claim(other.instance, other.bot, result.key, 1000, null);
+    journal.sent(other.instance, other.bot, result.key, "other-message", 9000);
+    assert.equal(store.syncReconciledOutcomes(2000), 0);
+    assert.equal(store.outcomes(1, 11, 11)?.find(row => row.signalKey === "item-a")?.outcome, "unknown");
+
+    journal.sent(target.instance, target.bot, result.key, "message-11", 5000);
+    assert.equal(store.syncReconciledOutcomes(6000), 1);
+    assert.deepEqual(store.replayDeliveries(1, 11, 11), [{hour: 11, type: "item_price", state: "sent",
+      attemptedAt: 1100, deliveredAt: 5000, signalKeys: ["item-a"]}]);
+  } finally { db.close(); }
+});
+
+test("replay deliveries return no rows when the outcomes table is unavailable", () => {
+  const {db, store} = open();
+  try { assert.deepEqual(store.replayDeliveries(1, 0, 100), []); }
+  finally { db.close(); }
 });

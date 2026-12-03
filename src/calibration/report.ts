@@ -44,6 +44,20 @@ export interface CalibrationReportOptions {
   days?: number;
   databaseBytes?: number;
   walBytes?: number;
+  onReplayOutcome?: (result: CalibrationReplayOutcome) => void;
+}
+
+export interface CalibrationReplayOutcome {
+  scale: number;
+  hour: number;
+  signalKey: string;
+  outcome: "sent" | "unknown" | "estimated_send" | "cooldown" | "quota" | "message_limit";
+}
+
+interface CooldownTimingCounts {
+  delivered: number;
+  attempted: number;
+  estimated: number;
 }
 
 export interface CalibrationExample6h {
@@ -164,6 +178,7 @@ export interface CalibrationReport {
       totalConfirmed: number;
       totalFired: number;
       totalMessages: number;
+      cooldownTiming: CooldownTimingCounts;
       byPhaseAndGroup: Array<{ phase: string; group: MarketGroup; confirmed: number; fired: number }>;
       quotaPressure: {
         daysEvaluated: number;
@@ -320,7 +335,7 @@ function phaseOf(warmup: Warmup): string {
 }
 
 function buildSampleMeta(sample: CalibrationSample, maxAgeMs: number): SampleMeta {
-  const { fetchedAt, cacheAgeSeconds, httpDate, rates } = sample;
+  const { fetchedAt, cacheAgeSeconds, httpDate } = sample;
   const cacheAge = typeof cacheAgeSeconds === "number" && Number.isSafeInteger(cacheAgeSeconds) &&
     cacheAgeSeconds >= 0 ? cacheAgeSeconds : null;
   const at = observationTime({ sourceObservedAt: null, fetchedAt, cacheAgeSeconds: cacheAge });
@@ -332,8 +347,8 @@ function buildSampleMeta(sample: CalibrationSample, maxAgeMs: number): SampleMet
     at,
     freshnessAt,
     timeBasis: cacheAge !== null ? "cache_age" : "first_retrieval",
-    divineRate: rates.get("divine"),
-    exaltedRate: rates.get("exalted"),
+    divineRate: sample.divineRate ?? undefined,
+    exaltedRate: sample.exaltedRate ?? undefined,
   };
 }
 
@@ -489,11 +504,11 @@ function toRankSignal(entry: CompactConfirmed6h, league: CurrentLeague): AlertSi
 function materializeAlertSignal(
   entry: CompactConfirmed6h,
   league: CurrentLeague,
-  samplesById: ReadonlyMap<number, CalibrationSample>,
+  sampleForId: (id: number) => CalibrationSample,
 ): AlertSignal {
   const quote = entry.type === "currency_rate" ? requiredQuote(entry.item) : "divine";
-  const currentSample = samplesById.get(entry.change.current.sampleId)!;
-  const referenceSample = samplesById.get(entry.change.reference.sampleId)!;
+  const currentSample = sampleForId(entry.change.current.sampleId);
+  const referenceSample = sampleForId(entry.change.reference.sampleId);
   const change: PriceChange = {
     current: toPricePoint(league, entry.item, quote, entry.change.current, currentSample),
     reference: toPricePoint(league, entry.item, quote, entry.change.reference, referenceSample),
@@ -695,6 +710,11 @@ export function buildCalibrationReport(
   const report = store.readCurrent((league): CalibrationReport => {
     const toHour = marketHour(now);
     const leagueStartHour = marketHour(league.selectedAt);
+    const recordedDeliveries = new Map(
+      store.alerts.replayDeliveries(league.generation, leagueStartHour, toHour)
+        .map(delivery => [`${delivery.hour}/${delivery.type}`, delivery] as const),
+    );
+    const cooldownTiming = SCALES_6H.map((): CooldownTimingCounts => ({delivered: 0, attempted: 0, estimated: 0}));
     const fromHour = options.days !== undefined
       ? Math.max(leagueStartHour, toHour - options.days * 24 + 1)
       : leagueStartHour;
@@ -724,33 +744,49 @@ export function buildCalibrationReport(
     }
 
     const itemsById = store.calibrationCatalog(league);
-    const samplesById = store.calibrationSamples(league, toHour);
-    const sampleMetaById = new Map<number, SampleMeta>();
-    for (const sample of samplesById.values()) {
-      sampleMetaById.set(sample.id, buildSampleMeta(sample, config.analytics.maxAgeMs));
-    }
+    const sampleCache = new Map<number, CalibrationSample>();
+    const sampleForId = (id: number): CalibrationSample => {
+      const cached = sampleCache.get(id);
+      if (cached) {
+        sampleCache.delete(id);
+        sampleCache.set(id, cached);
+        return cached;
+      }
+      const sample = store.calibrationSample(league, id);
+      if (!sample) throw Error(`Missing calibration sample ${id}`);
+      sampleCache.set(id, sample);
+      if (sampleCache.size > 2_000) sampleCache.delete(sampleCache.keys().next().value!);
+      return sample;
+    };
+    const sampleMetaBySample = new WeakMap<CalibrationSample, SampleMeta>();
+    const metaForSample = (sample: CalibrationSample): SampleMeta => {
+      let meta = sampleMetaBySample.get(sample);
+      if (!meta) {
+        meta = buildSampleMeta(sample, config.analytics.maxAgeMs);
+        sampleMetaBySample.set(sample, meta);
+      }
+      return meta;
+    };
 
     const polls = store.calibrationPolls(league, dataFromHour, toHour);
     const { trackedFromHour, completedByHour } = store.collectionCycleCoverage(dataFromHour, toHour, now);
     const hourTickAt = new Map<number, number>();
-    const sampleLookup = new Map<string, CalibrationSample>();
+    const sampleLookup = new Map<string, number>();
     const pollsBySource = new Map<string, SourceHealth[]>();
-    const samplesBySource = new Map<string, CalibrationSample[]>();
+    const samplesBySource = new Map<string, Array<{ id: number; fetchedAt: number }>>();
     const activeHourSet = new Set<number>();
 
-    for (const sample of samplesById.values()) {
+    for (const sample of store.calibrationSampleTimeline(league, toHour)) {
       if (sample.fetchedAt > now) continue;
       const sourceKey = `${sample.endpoint}\0${sample.family}`;
-      sampleLookup.set(`${sourceKey}\0${sample.hour}\0${sample.fetchedAt}`, sample);
+      sampleLookup.set(`${sourceKey}\0${sample.hour}\0${sample.fetchedAt}`, sample.id);
       let list = samplesBySource.get(sourceKey);
       if (!list) { list = []; samplesBySource.set(sourceKey, list); }
-      list.push(sample);
+      list.push({ id: sample.id, fetchedAt: sample.fetchedAt });
       if (sample.hour >= dataFromHour && sample.hour <= toHour) activeHourSet.add(sample.hour);
     }
-    for (const list of samplesBySource.values()) list.sort((a, b) => a.hour - b.hour);
-
     const unchangedPollsByHour = new Map<number, Array<{
-      sample: CalibrationSample; meta: SampleMeta; validatedAt: number; checkedAt: number;
+      sampleId: number; validatedAt: number; checkedAt: number;
     }>>();
     for (const poll of polls) {
       if (poll.checkedAt <= now) {
@@ -761,8 +797,9 @@ export function buildCalibrationReport(
       if (!list) { list = []; pollsBySource.set(sourceKey, list); }
       list.push(poll);
       if (poll.status === "unchanged" && poll.lastChangedAt !== null && poll.checkedAt <= now) {
-        const sample = sampleLookup.get(`${sourceKey}\0${marketHour(poll.lastChangedAt)}\0${poll.lastChangedAt}`);
-        if (!sample) continue;
+        const sampleId = sampleLookup.get(`${sourceKey}\0${marketHour(poll.lastChangedAt)}\0${poll.lastChangedAt}`);
+        if (sampleId === undefined) continue;
+        const sample = sampleForId(sampleId);
         const validatedAt = unchangedEvidenceAt(poll, {
           sourceObservedAt: null,
           fetchedAt: sample.fetchedAt,
@@ -772,7 +809,7 @@ export function buildCalibrationReport(
         if (validatedAt !== undefined && marketHour(validatedAt) === poll.hour) {
           let entries = unchangedPollsByHour.get(poll.hour);
           if (!entries) { entries = []; unchangedPollsByHour.set(poll.hour, entries); }
-          entries.push({ sample, meta: sampleMetaById.get(sample.id)!, validatedAt, checkedAt: poll.checkedAt });
+          entries.push({ sampleId, validatedAt, checkedAt: poll.checkedAt });
           activeHourSet.add(poll.hour);
         }
       }
@@ -780,7 +817,7 @@ export function buildCalibrationReport(
     for (const entries of unchangedPollsByHour.values()) entries.sort((a, b) => a.checkedAt - b.checkedAt);
 
     const dailySlots = buildDailySlots(config.daily, Math.max(fromHour * HOUR, league.selectedAt), now);
-    const dailySourceState = new Map<string, Array<{ sample: CalibrationSample; validatedAt?: number | undefined } | null>>();
+    const dailySourceState = new Map<string, Array<{ sampleId: number; validatedAt?: number | undefined } | null>>();
     for (const source of config.sources) {
       const sourceKey = `${source.type}\0${source.family}`;
       const sourcePolls = pollsBySource.get(sourceKey) ?? [];
@@ -794,7 +831,7 @@ export function buildCalibrationReport(
           }
         }
         if (poll?.status === "unavailable" || poll?.status === "stale") return null;
-        let sample: CalibrationSample | undefined;
+        let sample: { id: number; fetchedAt: number } | undefined;
         for (let i = sourceSamples.length - 1; i >= 0; i--) {
           if (sourceSamples[i]!.fetchedAt <= slot.at) {
             sample = sourceSamples[i]!;
@@ -802,22 +839,23 @@ export function buildCalibrationReport(
           }
         }
         if (!sample) return null;
+        const sampleMeta = sampleForId(sample.id);
         const validatedAt = poll
           ? unchangedEvidenceAt(poll, {
               sourceObservedAt: null,
-              fetchedAt: sample.fetchedAt,
-              cacheAgeSeconds: sample.cacheAgeSeconds,
-              snapshotFingerprint: sample.fingerprint,
+              fetchedAt: sampleMeta.fetchedAt,
+              cacheAgeSeconds: sampleMeta.cacheAgeSeconds,
+              snapshotFingerprint: sampleMeta.fingerprint,
             })
           : undefined;
         const freshnessAt = validatedAt ?? sampleFreshnessAt({
           sourceObservedAt: null,
-          fetchedAt: sample.fetchedAt,
-          cacheAgeSeconds: sample.cacheAgeSeconds,
-          httpDate: sample.httpDate,
+          fetchedAt: sampleMeta.fetchedAt,
+          cacheAgeSeconds: sampleMeta.cacheAgeSeconds,
+          httpDate: sampleMeta.httpDate,
         });
         if (slot.at - freshnessAt > config.analytics.maxAgeMs) return null;
-        return { sample, validatedAt };
+        return { sampleId: sample.id, validatedAt };
       });
       dailySourceState.set(sourceKey, states);
     }
@@ -949,7 +987,7 @@ export function buildCalibrationReport(
       const changedBySampleId = new Map<number, SampleRows>();
       while (!nextObs.done && nextObs.value.hour === hour) {
         const obs = nextObs.value;
-        const sample = samplesById.get(obs.sampleId);
+        const sample = sampleForId(obs.sampleId);
         if (sample && sample.fetchedAt <= now) {
           let list = changedBySampleId.get(obs.sampleId);
           if (!list) { list = []; changedBySampleId.set(obs.sampleId, list); }
@@ -960,8 +998,8 @@ export function buildCalibrationReport(
 
       const changedSamplesInHour = [...changedBySampleId.entries()]
         .map(([sampleId, rows]) => ({
-          sample: samplesById.get(sampleId)!,
-          meta: sampleMetaById.get(sampleId)!,
+          sample: sampleForId(sampleId),
+          meta: metaForSample(sampleForId(sampleId)),
           rows,
         }))
         .sort((a, b) => a.sample.fetchedAt - b.sample.fetchedAt || a.sample.id - b.sample.id);
@@ -1013,7 +1051,9 @@ export function buildCalibrationReport(
       };
 
       const ingestUnchangedPoll = (entry: (typeof unchangedInHour)[number]) => {
-        const { sample, meta, validatedAt } = entry;
+        const sample = sampleForId(entry.sampleId);
+        const meta = metaForSample(sample);
+        const { validatedAt } = entry;
         const rows = rowsForSample(sample);
         for (const row of rows) {
           const itemMeta = itemMetaById.get(row.itemId);
@@ -1035,13 +1075,14 @@ export function buildCalibrationReport(
         for (const sourceKey of sourceLookup.keys()) {
           const active = dailySourceState.get(sourceKey)?.[slot.slotIdx];
           if (!active) continue;
-          const activeMeta = sampleMetaById.get(active.sample.id)!;
-          const rows = rowsForSample(active.sample);
+          const sample = sampleForId(active.sampleId);
+          const activeMeta = metaForSample(sample);
+          const rows = rowsForSample(sample);
           for (const row of rows) {
             const itemMeta = itemMetaById.get(row.itemId);
             if (!itemMeta?.dailyThreshold) continue;
             const valued = valueRowCompact(
-              itemMeta.item, active.sample, activeMeta, row.price, row.activity, "divine", hour, active.validatedAt,
+              itemMeta.item, sample, activeMeta, row.price, row.activity, "divine", hour, active.validatedAt,
             );
             if (!valued) continue;
             const state = itemStates.get(row.itemId);
@@ -1260,6 +1301,8 @@ export function buildCalibrationReport(
         const hourEntries = hourConfirmed6h[i]!;
         if (!hourEntries.length) continue;
 
+        const emit = (entry: CompactConfirmed6h, outcome: CalibrationReplayOutcome["outcome"]) =>
+          options.onReplayOutcome?.({ scale: sim.scale, hour, signalKey: entry.item.key, outcome });
         for (const type of priceTypes) {
           const byType = hourEntries.filter((entry) => entry.type === type);
           if (!byType.length) continue;
@@ -1271,6 +1314,7 @@ export function buildCalibrationReport(
             } else if (inReportWindow) {
               sim.totalConfirmed++;
               addBucket(sim.buckets, entry.phase, entry.group, false);
+              emit(entry, "cooldown");
             }
           }
           if (!available.length) continue;
@@ -1290,6 +1334,7 @@ export function buildCalibrationReport(
               for (const entry of available) {
                 sim.totalConfirmed++;
                 addBucket(sim.buckets, entry.phase, entry.group, false);
+                emit(entry, "quota");
               }
             }
             continue;
@@ -1304,7 +1349,7 @@ export function buildCalibrationReport(
             const byKey = new Map(available.map((entry) => [entry.item.key, entry]));
             const ranked = rankPriceSignals(available.map((entry) => toRankSignal(entry, league)), config.analytics.weights);
             const topCandidates = ranked.slice(0, messageLimits.embeds)
-              .map((s) => materializeAlertSignal(byKey.get(s.key)!, league, samplesById));
+              .map((s) => materializeAlertSignal(byKey.get(s.key)!, league, sampleForId));
             const includedKeys = new Set(
               buildPriceAlertMessage(topCandidates, league, alertMessageOptions).included.map((s) => s.key),
             );
@@ -1317,13 +1362,28 @@ export function buildCalibrationReport(
           }
           if (!includedEntries.length) continue;
 
+          const recorded = sim.scale === 1 ? recordedDeliveries.get(`${hour}/${type}`) : undefined;
+          let cooldownAt = tickAt;
+          let timing: keyof CooldownTimingCounts = "estimated";
+          let outcome: CalibrationReplayOutcome["outcome"] = "estimated_send";
+          if (recorded?.signalKeys.length === includedEntries.length &&
+              includedEntries.every(({item}) => recorded.signalKeys.includes(item.key))) {
+            const attempted = recorded.state === "unknown";
+            const at = attempted ? recorded.attemptedAt : recorded.deliveredAt;
+            if (at !== null && at <= now) {
+              cooldownAt = at;
+              timing = attempted ? "attempted" : "delivered";
+              outcome = attempted ? "unknown" : "sent";
+            }
+          }
           dayUsed[type]++;
           for (const entry of includedEntries) {
-            sim.cooldownUntil.set(entry.itemId, tickAt + entry.cooldownMs);
+            sim.cooldownUntil.set(entry.itemId, cooldownAt + entry.cooldownMs);
             if (inReportWindow) {
               sim.totalConfirmed++;
               sim.totalFired++;
               addBucket(sim.buckets, entry.phase, entry.group, true);
+              emit(entry, outcome);
               const quote = entry.type === "currency_rate" ? requiredQuote(entry.item) : "divine";
               pushTopExample(sim.examples, {
                 at: formatIso(entry.change.current.at),
@@ -1349,9 +1409,11 @@ export function buildCalibrationReport(
             if (inReportWindow) {
               sim.totalConfirmed++;
               addBucket(sim.buckets, entry.phase, entry.group, false);
+              emit(entry, "message_limit");
             }
           }
           if (inReportWindow) {
+            cooldownTiming[i]![timing]++;
             const deliveryKey = `alert/${league.generation}/${hour}/${type}`;
             sim.firedDeliveryKeys.add(deliveryKey);
             let dayEntry = sim.dailyMessages.get(localDay);
@@ -1442,7 +1504,7 @@ export function buildCalibrationReport(
       actualAlertOutcomes: summarizeOutcomes(outcomes, fromHour, toHour, config.alerts.dailyBudgets),
       alertSimulation: {
         cycleTrackingFromHour: trackedFromHour,
-        grid6h: sim6h.map((sim) => {
+        grid6h: sim6h.map((sim, i) => {
           const currencyPerDay = evaluatedDays.map((day) => sim.dailyMessages.get(day)?.currency.size ?? 0);
           const itemPerDay = evaluatedDays.map((day) => sim.dailyMessages.get(day)?.item.size ?? 0);
           return {
@@ -1450,6 +1512,7 @@ export function buildCalibrationReport(
             totalConfirmed: sim.totalConfirmed,
             totalFired: sim.totalFired,
             totalMessages: sim.firedDeliveryKeys.size,
+            cooldownTiming: cooldownTiming[i]!,
             byPhaseAndGroup: sortBuckets(sim.buckets),
             quotaPressure: {
               daysEvaluated: evaluatedDays.length,

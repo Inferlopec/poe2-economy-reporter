@@ -29,6 +29,15 @@ export interface AlertOutcomeRow extends AlertOutcomeInput {
   recordedAt: number;
 }
 
+export interface AlertReplayDelivery {
+  hour: number;
+  type: AlertType;
+  state: "sent" | "deleted" | "unknown";
+  attemptedAt: number | null;
+  deliveredAt: number | null;
+  signalKeys: readonly string[];
+}
+
 export interface AlertTarget {
   instance: string;
   bot: string;
@@ -384,9 +393,10 @@ export class AlertStore {
       UPDATE alert_outcomes
       SET outcome = 'sent', recordedAt = ?
       WHERE outcome = 'unknown' AND EXISTS (
-        SELECT 1 FROM fluxer_delivery d
-        WHERE d.key = 'alert/' || alert_outcomes.generation || '/' || alert_outcomes.hour || '/' || alert_outcomes.type
-          AND d.state IN ('sent', 'deleted')
+        SELECT 1 FROM alert_reservations r
+        JOIN fluxer_delivery d ON d.instance = r.instance AND d.bot = r.bot AND d.key = r.key
+        WHERE r.generation = alert_outcomes.generation AND r.hour = alert_outcomes.hour
+          AND r.type = alert_outcomes.type AND d.state IN ('sent', 'deleted')
       )
     `).run(recordedAt).changes));
   }
@@ -400,8 +410,9 @@ export class AlertStore {
         o.direction, o.quote, o.prevPrice, o.currPrice, o.percent, o.absolute, o.activityKind, o.activityValue,
         CASE
           WHEN o.outcome = 'unknown' AND EXISTS (
-            SELECT 1 FROM fluxer_delivery d
-            WHERE d.key = 'alert/' || o.generation || '/' || o.hour || '/' || o.type
+            SELECT 1 FROM alert_reservations r
+            JOIN fluxer_delivery d ON d.instance = r.instance AND d.bot = r.bot AND d.key = r.key
+            WHERE r.generation = o.generation AND r.hour = o.hour AND r.type = o.type
               AND d.state IN ('sent', 'deleted')
           ) THEN 'sent'
           ELSE o.outcome
@@ -411,6 +422,39 @@ export class AlertStore {
       WHERE o.generation = ? AND o.hour BETWEEN ? AND ?
       ORDER BY o.hour, o.signalKey
     `).all(generation, fromHour, toHour) as unknown as AlertOutcomeRow[];
+  }
+
+  /** Delivery timestamps and membership for exact reserved batches, used by deterministic replay. */
+  replayDeliveries(generation: number, fromHour: number, toHour: number): AlertReplayDelivery[] {
+    if (!validInt(generation) || generation < 0 || !validInt(fromHour) || !validInt(toHour))
+      throw Error("Invalid alert replay delivery query");
+    if (!this.hasOutcomesTable()) return [];
+    const batches = this.db.prepare(`
+      SELECT r.generation, r.hour, r.type, r.key, d.state, d.attemptedAt, d.deliveredAt
+      FROM alert_reservations r
+      JOIN fluxer_delivery d ON d.instance = r.instance AND d.bot = r.bot AND d.key = r.key
+      WHERE r.generation = ? AND r.hour BETWEEN ? AND ?
+        AND d.state IN ('sent', 'deleted', 'unknown')
+      ORDER BY r.hour, r.type
+    `).all(generation, fromHour, toHour) as unknown as Array<{
+      generation: number; hour: number; type: AlertType; key: string;
+      state: AlertReplayDelivery["state"]; attemptedAt: number | null; deliveredAt: number | null;
+    }>;
+    if (!batches.length) return [];
+    const keys = this.db.prepare(`
+      SELECT signalKey FROM alert_outcomes
+      WHERE generation = ? AND hour = ? AND type = ? AND outcome IN ('sent', 'unknown')
+      ORDER BY signalKey
+    `);
+    return batches.map(batch => ({
+      hour: batch.hour,
+      type: batch.type,
+      state: batch.state,
+      attemptedAt: batch.attemptedAt,
+      deliveredAt: batch.deliveredAt,
+      signalKeys: (keys.all(batch.generation, batch.hour, batch.type) as unknown as Array<{signalKey: string}>)
+        .map(row => row.signalKey),
+    }));
   }
 
   status(): {generation: number | null; latestHour: number | null; pending: number; unknown: number;
@@ -470,6 +514,10 @@ export class AlertStore {
           (d.state = 'unknown' AND d.attemptedAt + l.cooldownMs > ?) OR
           ((d.state IS NULL OR d.state = 'pending') AND r.eligibleUntil > ?)
         )
+      ) AND NOT EXISTS (
+        SELECT 1 FROM current_league c WHERE c.singleton = 1 AND c.generation = r.generation
+          AND EXISTS (SELECT 1 FROM fluxer_delivery d WHERE d.instance = r.instance
+            AND d.bot = r.bot AND d.key = r.key AND d.state IN ('sent', 'deleted', 'unknown'))
       ) ORDER BY r.day, r.key LIMIT 500
     )`).run(day, now, now, now);
   }

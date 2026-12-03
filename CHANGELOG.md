@@ -1,12 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-rc.3
 
-- Add `calibration-report [--days <N>]` read-only CLI diagnostic output (JSON) with actual confirmed-alert outcomes (`alert_outcomes`, SQLite schema v8), 6h vs 24h blind-spot threshold simulations, Daily near-miss metrics, Boss Fragment shortlist stability, and source collection health.
+- Add `calibration-report [--days <N>]` read-only CLI diagnostic output (JSON) with confirmed-alert outcomes, 6h and 24h threshold simulations, Daily near-miss metrics, Boss Fragment shortlist stability, and source collection health. The 6h simulation reports when cooldown timing comes from delivery evidence and when it is estimated.
 - Display the observation-time Divine equivalent in parentheses next to Exalted quotes (`<Ex> Ex (<Div> Div)`) for `Chaos Orb`, `Perfect Chaos Orb`, `Perfect Exalted Orb`, and `Orb of Annulment` whenever their valid Divine value is at least `1 Div`, while keeping Exalted as the canonical unit for changes, charts, Chase baselines, and alerts.
 - Keep Daily, Market, and Chase prices fresh after valid unchanged provider checks. Show 0% for equal prices when historical evidence supports the comparison. Preserve chart gaps, reuse existing SQLite snapshots, and require independent observations to confirm Alerts.
+- Accept freshly received provider responses with a zero cache lifetime. Use the same effective HTTP age for positive cache lifetimes and request scheduling.
 - Remove the legacy `preview --demo` CLI command (and `npm run preview`).
 - Change `market-status` `fluxerAttachmentReclamation` from a string (`"unverified"`) to an object (`{ chaseChartLayout: "ordinary_attachment", runtimeVerification: "not_checked_at_runtime" }`); scripts that parse this field may need updating.
+
+### Upgrade from 0.4.0-rc.2
+
+Back up the stopped reporter's data volume before the first writable open of SQLite schema v9. Follow the [RC3 upgrade and rollback instructions](https://github.com/Inferlopec/poe2-economy-reporter/blob/v0.4.0-rc.3/docs/INSTALLATION.md#upgrade-from-040-rc2).
 
 ## 0.4.0-rc.2
 

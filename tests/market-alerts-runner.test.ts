@@ -372,6 +372,13 @@ test("AlertRunner persists confirmed alert outcomes for sent, unknown, cooldown,
   const hour1Rows = store.alerts.outcomes(league.generation, marketHour(base + HOUR), marketHour(base + HOUR)) ?? [];
   assert.equal(hour1Rows.filter(r => r.outcome === "unknown").length, 11);
   assert.equal(hour1Rows.filter(r => r.outcome === "message_limit").length, 2);
+  const replayBatches = store.alerts.replayDeliveries(league.generation,
+    marketHour(base + HOUR), marketHour(base + HOUR));
+  assert.equal(replayBatches.length, 2);
+  assert.deepEqual(replayBatches.map(batch => [batch.type, batch.state, batch.signalKeys.length]), [
+    ["currency_rate", "unknown", 1], ["item_price", "unknown", 10],
+  ]);
+  assert.ok(replayBatches.every(batch => batch.attemptedAt !== null && batch.deliveredAt === null));
 
   const nextDay = base + 24 * HOUR;
   for (const offset of [-6, -5]) {

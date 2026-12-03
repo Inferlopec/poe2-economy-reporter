@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { AlertRunner } from "../alerts/runner.js";
-import { buildCalibrationReport } from "../calibration/report.js";
+import { runCalibrationReport } from "../calibration/run-report.js";
 import { ChaseService } from "../chase/service.js";
 import { runFluxer } from "../fluxer/bot.js";
 import { alertsChannel, chaseChannel, dailyChannel, fluxerConfig, object } from "../fluxer/config.js";
@@ -52,17 +52,15 @@ export async function marketCommand(
   const path = join(dir, databaseName);
   if (command === "calibration-report") {
     const days = parseCalibrationDays(args);
-    const store = new MarketStore(path, true);
-    try {
-      const config = await loadMarketConfig();
-      const [databaseBytes, walBytes] = await Promise.all([fileSize(path), fileSize(path + "-wal")]);
-      output(JSON.stringify(buildCalibrationReport(store, config, Date.now(), {
-        ...(days === undefined ? {} : { days }), databaseBytes, walBytes,
-      }), null, 2));
-      return;
-    } finally {
-      store.close();
-    }
+    const [config, databaseBytes, walBytes] = await Promise.all([
+      loadMarketConfig(), fileSize(path), fileSize(path + "-wal"),
+    ]);
+    const report = await runCalibrationReport({
+      path, config, now: Date.now(),
+      options: { ...(days === undefined ? {} : { days }), databaseBytes, walBytes },
+    });
+    output(JSON.stringify(report, null, 2));
+    return;
   }
   const flags = command === "collect" ? ["--once"]
     : command === "market-status" ? ["--health", "--clear-provider-block"] : [];

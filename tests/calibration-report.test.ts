@@ -6,7 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { removeCollectionCycleTables } from "./fixtures/market-schema.mjs";
 import { AlertRunner } from "../dist/alerts/runner.js";
+import type { AlertOutcomeRow } from "../dist/alerts/store.js";
 import { buildCalibrationReport } from "../dist/calibration/report.js";
+import type { CalibrationReplayOutcome } from "../dist/calibration/report.js";
 import { main } from "../dist/cli.js";
 import { OwnedMessages } from "../dist/fluxer/delivery.js";
 import { FluxerRest } from "../dist/fluxer/rest.js";
@@ -47,6 +49,7 @@ function makeAlertHarness(
   config: ReturnType<typeof marketConfig>,
   clockRef: { now: number },
   shouldFailPost?: (callIndex: number) => boolean,
+  beforeReservation?: () => void,
 ) {
   let posts = 0;
   const deliveredKeys: Array<{ type: string; day: string; key: string }> = [];
@@ -71,10 +74,29 @@ function makeAlertHarness(
         deliveredKeys.push({ type: String(entry.type), day: String(entry.day), key: entry.key });
       }
     },
-    undefined,
+    beforeReservation && (async () => {
+      beforeReservation();
+      return null;
+    }),
     () => clockRef.now,
   );
   return { runner, deliveredKeys, getPosts: () => posts };
+}
+
+function traceBaseReplay() {
+  const decisions: CalibrationReplayOutcome[] = [];
+  type SignalOutcome = Pick<AlertOutcomeRow, "hour" | "signalKey" | "outcome">;
+  return {
+    onReplayOutcome(decision: CalibrationReplayOutcome) {
+      if (decision.scale === 1) decisions.push(decision);
+    },
+    assertMatches(actual: readonly SignalOutcome[]) {
+      const sorted = (rows: readonly {hour: number; signalKey: string; outcome: string}[]) =>
+        rows.map(({hour, signalKey, outcome}) => ({hour, signalKey, outcome}))
+          .sort((a, b) => a.hour - b.hour || a.signalKey.localeCompare(b.signalKey));
+      assert.deepEqual(sorted(decisions), sorted(actual));
+    },
+  };
 }
 
 function item(source: { type: string; family: "exchange" | "stash" }, id: string, name = id) {
@@ -329,6 +351,11 @@ test("calibration-report bounds arrays and CLI supports --days validation", asyn
     if (prevDataDir === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = prevDataDir;
   });
+
+  const missingDatabaseOutput: string[] = [];
+  await assert.rejects(() => main(["calibration-report"], text => missingDatabaseOutput.push(text)),
+    /unable to open database file/i);
+  assert.deepEqual(missingDatabaseOutput, []);
 
   const store = new MarketStore(join(dir, databaseName));
   const now = Date.UTC(2026, 11, 2, 12, 5);
@@ -699,7 +726,9 @@ test("calibration-report does not start cooldown on quota-rejected signals (pari
   assert.equal(actualRows.filter(r => r.outcome === "sent").length, 2);
   assert.equal(actualRows.filter(r => r.outcome === "quota").length, 1);
 
-  const report = buildCalibrationReport(store, config, clockRef.now);
+  const replay = traceBaseReplay();
+  const report = buildCalibrationReport(store, config, clockRef.now, replay);
+  replay.assertMatches(actualRows);
   const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
   assert.equal(base6h.totalConfirmed, actualRows.length);
   assert.equal(base6h.totalFired, 2);
@@ -773,51 +802,68 @@ test("calibration-report replays message_limit overflow across hours with AlertR
   assert.equal(actualRows.filter(r => r.outcome === "message_limit").length, 2);
   assert.equal(actualRows.filter(r => r.outcome === "cooldown").length, 10);
 
-  const report = buildCalibrationReport(store, config, clockRef.now);
+  const replay = traceBaseReplay();
+  const report = buildCalibrationReport(store, config, clockRef.now, replay);
+  replay.assertMatches(actualRows);
   const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
   assert.equal(base6h.totalConfirmed, actualRows.length);
   assert.equal(base6h.totalFired, 12);
   assert.equal(base6h.totalMessages, 2);
 });
 
-test("calibration-report uses full collection-cycle completion time for alert cooldown (parity with AlertRunner)", async t => {
-  const store = new MarketStore(":memory:");
-  t.after(() => store.close());
-  const base = Date.UTC(2026, 11, 1, 10, 0);
-  const clockRef = { now: base };
-  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
-  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", base - 10 * HOUR));
-  const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef);
-  const signal = new AbortController().signal;
+test("calibration-report matches live alert status and cooldown with delayed collection and delivery", async t => {
+  for (const timing of ["collection", "delivery", "attempt"] as const) {
+    await t.test(timing, async t => {
+      const store = new MarketStore(":memory:");
+      t.after(() => store.close());
+      const base = Date.UTC(2026, 11, 1, 10, 0);
+      const clockRef = { now: base };
+      const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+      const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null,
+        health("leagues", "discovery", base - 10 * HOUR))!;
+      const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef, post => {
+        if (timing === "delivery" && post === 1) clockRef.now += 90_000;
+        return timing === "attempt";
+      }, timing === "attempt" ? () => { clockRef.now += 90_000; } : undefined);
+      const signal = new AbortController().signal;
 
-  store.startCollectionCycleTracking(marketHour(base - 7 * HOUR));
-  for (let h = -7; h <= 7; h++) {
-    const hourStart = base + h * HOUR;
-    const divineEx = h < 0 ? 100 : h < 6 ? 150 : 200;
-    const currencyAt = hourStart + 5 * 60_000;
-    const runesAt = hourStart + 10 * 60_000;
+      store.startCollectionCycleTracking(marketHour(base - 7 * HOUR));
+      for (let h = -7; h <= 7; h++) {
+        const hourStart = base + h * HOUR;
+        const divineEx = h < 0 ? 100 : h < 6 ? 150 : 200;
+        const currencyAt = hourStart + 5 * 60_000;
+        const runesAt = hourStart + 10 * 60_000;
 
-    save(store, league, currency, currencyAt, [["divine", divineEx, null, "Divine Orb"]], {
-      primary: "exalted",
-      rates: { divine: 1 / divineEx, exalted: 1 },
+        save(store, league, currency, currencyAt, [["divine", divineEx, null, "Divine Orb"]], {
+          primary: "exalted",
+          rates: { divine: 1 / divineEx, exalted: 1 },
+        });
+        save(store, league, runes, runesAt, [["steady-rune", 2, 500, "Steady Rune"]]);
+
+        clockRef.now = timing === "collection" && h === 1 ? hourStart + 25 * 60_000 : runesAt;
+        store.recordCompletedCollectionCycle(marketHour(hourStart), clockRef.now);
+        await runner.evaluate(marketHour(hourStart), signal);
+      }
+
+      const actual = store.alerts.outcomes(league.generation, marketHour(base - 7 * HOUR), marketHour(clockRef.now))!;
+      assert.equal(deliveredKeys.length, 1);
+      assert.equal(actual[0]?.outcome, timing === "attempt" ? "unknown" : "sent");
+      assert.equal(actual.find(r => r.hour === marketHour(base + 7 * HOUR))?.outcome, "cooldown");
+
+      const replay = traceBaseReplay();
+      const report = buildCalibrationReport(store, config, clockRef.now, replay);
+      replay.assertMatches(actual);
+      const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+      assert.equal(base6h.totalConfirmed, actual.length);
+      assert.equal(base6h.totalFired, 1);
+      assert.equal(base6h.totalMessages, 1);
+      assert.deepEqual(base6h.cooldownTiming, timing === "attempt"
+        ? {delivered: 0, attempted: 1, estimated: 0}
+        : {delivered: 1, attempted: 0, estimated: 0});
+      const sensitivity = report.alertSimulation!.grid6h.find(g => g.scale === 0.75)!;
+      assert.equal(sensitivity.cooldownTiming.estimated, sensitivity.totalMessages);
     });
-    save(store, league, runes, runesAt, [["steady-rune", 2, 500, "Steady Rune"]]);
-
-    clockRef.now = h === 1 ? hourStart + 25 * 60_000 : runesAt;
-    store.recordCompletedCollectionCycle(marketHour(hourStart), clockRef.now);
-    await runner.evaluate(marketHour(hourStart), signal);
   }
-
-  const actualRows = store.alerts.outcomes(league!.generation, marketHour(base - 7 * HOUR), marketHour(clockRef.now))!;
-  assert.equal(deliveredKeys.length, 1);
-  assert.equal(actualRows.filter(r => r.outcome === "sent").length, 1);
-  assert.equal(actualRows.filter(r => r.hour === marketHour(base + 7 * HOUR))[0]?.outcome, "cooldown");
-
-  const report = buildCalibrationReport(store, config, clockRef.now);
-  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
-  assert.equal(base6h.totalConfirmed, actualRows.length);
-  assert.equal(base6h.totalFired, 1);
-  assert.equal(base6h.totalMessages, 1);
 });
 
 test("calibration-report uses interrupted cycles as price history only", async t => {
@@ -887,8 +933,10 @@ test("calibration-report --days 1 matches AlertRunner on the trailing day of a m
     await runner.evaluate(marketHour(at), signal);
   }
 
-  const report = buildCalibrationReport(store, config, clockRef.now, { days: 1 });
+  const replay = traceBaseReplay();
+  const report = buildCalibrationReport(store, config, clockRef.now, { days: 1, ...replay });
   const trailingActual = store.alerts.outcomes(league!.generation, report.window!.fromHour, report.window!.toHour)!;
+  replay.assertMatches(trailingActual);
   const trailingMessages = new Set(
     trailingActual.filter(r => r.outcome === "sent").map(r => `alert/${r.generation}/${r.hour}/${r.type}`),
   );

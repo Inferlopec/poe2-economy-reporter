@@ -151,6 +151,41 @@ async function isolated(t) {
   return join(dir, "market.sqlite");
 }
 
+test("zero-lifetime direct responses are accepted while stale cache evidence is rejected", async () => {
+  const data = await fixture("Currency");
+  let now = Date.UTC(2026, 11, 3, 10, 0, 0) + 450;
+  let call = 0;
+  const provider = new PoeNinja(async () => {
+    const date = new Date(now - 1_450).toUTCString();
+    const current = call++;
+    if (current === 0) return Response.json(data, { headers: {
+      etag: '"zero"', date, "cache-control": "no-cache, max-age=0",
+    } });
+    if (current === 1) return status(304, {
+      etag: 'W/"zero"', date, "cache-control": "no-cache, max-age=0",
+    });
+    if (current === 2) return Response.json(data, { headers: { age: "1", "cache-control": "max-age=0" } });
+    if (current === 3) return Response.json(data, { headers: { age: "0", "cf-cache-status": "HIT",
+      "cache-control": "max-age=0" } });
+    if (current === 4) return Response.json(data, { headers: { warning: '110 - "Response is stale"',
+      "cache-control": "max-age=0" } });
+    if (current === 5) return Response.json(data, { headers: { "cf-cache-status": "STALE",
+      "cache-control": "max-age=0" } });
+    return Response.json(data, { headers: { "cf-cache-status": "UPDATING", "cache-control": "max-age=0" } });
+  }, () => now, async delay => { now += delay; });
+
+  const direct = await provider.overview(available("First Trade"), currency, null, signal());
+  assert.equal(direct.status, "ok");
+  assert.equal(direct.metadata.nextRequestAt, now);
+  const unchanged = await provider.overview(available("First Trade"), currency, '"zero"', signal());
+  assert.equal(unchanged.status, "unchanged");
+  assert.equal(unchanged.metadata.nextRequestAt, now);
+  for (let index = 0; index < 5; index++) {
+    const stale = await provider.overview(available("First Trade"), currency, '"zero"', signal());
+    assert.equal(stale.status, "stale", `stale response ${index}`);
+  }
+});
+
 test("restart, HTTP 304 and reordered 200s cannot create fresh independent observations", async (t) => {
   const path = await isolated(t);
   const data = await fixture("Currency");

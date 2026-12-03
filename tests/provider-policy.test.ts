@@ -282,6 +282,42 @@ test("cache defers requests, 304 refreshes its validator, and market views do no
   } finally { store.close(); }
 });
 
+test("positive cache lifetime uses elapsed Date age for expiry and suppresses upstream polls", async () => {
+  const store = new MarketStore(":memory:");
+  try {
+    let currencyPolls = 0;
+    const harness = rig(store, start, (endpoint, at) => {
+      if (endpoint === "leagues") return Response.json([league]);
+      if (endpoint === "Fragments") return quote();
+      currencyPolls++;
+      if (currencyPolls === 1) return quote(2, {
+        Age: "60", "Cache-Control": "max-age=10000",
+        Date: new Date(at - 5_000_000).toUTCString(),
+      });
+      return quote(3, {
+        Age: "60", "Cache-Control": "max-age=10000",
+        Date: new Date(at - 11_000_000).toUTCString(),
+      });
+    });
+    const signal = new AbortController().signal;
+    const poll = () => harness.collector.collect(marketHour(harness.clock()), signal);
+
+    await poll();
+    const initialHealth = store.sourceHealth("Currency", "exchange");
+    assert.equal(initialHealth.nextRequestAt, start + 2_000 + 5_000_000);
+
+    await harness.pause(HOUR);
+    await poll();
+    assert.equal(currencyPolls, 1, "elapsed Date must delay a poll even when Age is smaller");
+
+    await harness.pause(HOUR);
+    await poll();
+    assert.equal(currencyPolls, 2);
+    assert.equal(store.sourceHealth("Currency", "exchange").status, "stale",
+      "elapsed Date beyond the lifetime must classify the cached response as stale");
+  } finally { store.close(); }
+});
+
 test("a response received in the next hour cannot backfill the expired hour", async () => {
   const store = new MarketStore(":memory:");
   try {

@@ -179,17 +179,22 @@ function cacheMetadata(headers: Headers, now: number) {
   const expires = dateHeader(headers.get("expires"));
   const lifetimeMs = maxAge !== null ? maxAge * 1000
     : expires !== null ? Math.max(0, expires - (httpDate ?? now)) : null;
-  const stale = /^(STALE|UPDATING)$/i.test(headers.get("cf-cache-status") ?? "") ||
-    /(?:^|,)\s*11[01]\s/.test(headers.get("warning") ?? "") ||
-    (ageMs > 0 && lifetimeMs !== null && ageMs >= lifetimeMs &&
-      !(lifetimeMs === 0 && !cacheAgeSeconds && ageMs < 1000));
+  const cacheStatus = headers.get("cf-cache-status") ?? "";
+  const staleMarker = /^(STALE|UPDATING)$/i.test(cacheStatus) ||
+    /(?:^|,)\s*11[01]\s/.test(headers.get("warning") ?? "");
+  const reusedAtZeroLifetime = (cacheAgeSeconds !== null && cacheAgeSeconds > 0) ||
+    /^HIT$/i.test(cacheStatus);
+  const expired = lifetimeMs !== null && (lifetimeMs === 0
+    ? reusedAtZeroLifetime
+    : ageMs > 0 && ageMs >= lifetimeMs);
+  const stale = staleMarker || expired;
   const metadata: ResponseMetadata = {
     etag: discardValidator ? null : headers.get("etag"),
     discardValidator,
     httpDate,
     cacheAgeSeconds,
     nextRequestAt: revalidate ? now : !stale && lifetimeMs !== null
-      ? now + Math.max(0, lifetimeMs - (cacheAgeSeconds ?? 0) * 1000) : null,
+      ? now + Math.max(0, lifetimeMs - ageMs) : null,
   };
   return { stale, metadata };
 }
