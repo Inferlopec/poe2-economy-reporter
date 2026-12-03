@@ -181,13 +181,22 @@ test("Warmup skip still requires history and confirmation, with durable hourly a
 
   const attempt = logs.find(log => log.type === "currency_rate" && log.status === "unknown");
   assert.ok(attempt);
+  const attemptHour = marketHour(now + HOUR);
   assert.equal(store.delivery.get(target.instance, bot, attempt.key).state, "unknown");
+  assert.equal(
+    store.alerts.outcomes(league.generation, attemptHour, attemptHour)?.find(r => r.type === "currency_rate")?.outcome,
+    "unknown",
+  );
   store.close();
   store = new MarketStore(path);
   runner = runnerFor();
   clock += 61_000;
   await runner.evaluate(marketHour(clock), signal);
   assert.equal(store.delivery.get(target.instance, bot, attempt.key).state, "sent");
+  assert.equal(
+    store.alerts.outcomes(league.generation, attemptHour, attemptHour)?.find(r => r.type === "currency_rate")?.outcome,
+    "sent",
+  );
   assert.equal(calls.length, 2);
 
   clock = now + 2 * HOUR;
@@ -419,4 +428,44 @@ test("AlertRunner persists confirmed alert outcomes for sent, unknown, cooldown,
   await tightRunner.evaluate(marketHour(tightNow), signal);
   const expiredRows = store.alerts.outcomes(league.generation, marketHour(tightNow), marketHour(tightNow)) ?? [];
   assert.equal(expiredRows.filter(r => r.outcome === "expired").length, 1);
+});
+
+test("AlertRunner records expired (not sent) when OwnedMessages.send returns pending due to pre-POST loss of eligibility", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const now = Date.UTC(2026, 11, 1, 10, 5);
+  let clock = now;
+  let posts = 0;
+  const league = discover(store, "Trade", now - 240 * HOUR);
+  const config = marketConfig();
+  const rest = new FluxerRest(target.instance, "test-secret", {
+    now: () => clock,
+    fetch: async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/api/v1/gateway/bot") {
+        // Advance clock past the 120s sendWindowMs before POST so isEligible() returns false.
+        clock += 180_000;
+        return Response.json({ url: "wss://fluxer.example/gw" });
+      }
+      if (init.method === "GET") return Response.json([]);
+      posts++;
+      throw Error("POST should not run after eligibility expires");
+    },
+  });
+  const runner = new AlertRunner(store, new MarketAnalytics(store, config), config, target,
+    async () => new OwnedMessages(store.delivery, rest, bot, target.guild, target.channel, "1", () => clock),
+    () => {}, undefined, () => clock);
+
+  for (const offset of [-6, -5]) save(store, league, runes, now + offset * HOUR, [["Rune", 1]]);
+  save(store, league, runes, now, [["Rune", 2]]);
+  await runner.evaluate(marketHour(now), signal);
+  clock = now + HOUR;
+  save(store, league, runes, clock, [["Rune", 3]]);
+  await runner.evaluate(marketHour(clock), signal);
+
+  assert.equal(posts, 0);
+  const rows = store.alerts.outcomes(league.generation, marketHour(clock), marketHour(clock)) ?? [];
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.outcome, "expired");
+  assert.equal(store.delivery.get(target.instance, bot, `alert/${league.generation}/${marketHour(clock)}/item_price`), null);
 });

@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { OwnedMessages } from "../fluxer/delivery.js";
 import type { FluxerLog } from "../fluxer/gateway.js";
-import { fluxerFailure } from "../fluxer/rest.js";
+import { FluxerError, fluxerFailure } from "../fluxer/rest.js";
 import { currentLeagueWarmup } from "../market-analytics/service.js";
 import type { MarketAnalytics } from "../market-analytics/service.js";
 import type { Warmup } from "../market-analytics/warmup.js";
@@ -116,7 +116,10 @@ export class AlertRunner {
     const transport = this.transport;
     try {
       const recovered = await transport.reconcile(transportSignal);
-      if (recovered) log({status: "reconciled", recovered});
+      if (recovered) {
+        this.store.alerts.syncReconciledOutcomes(this.clock());
+        log({status: "reconciled", recovered});
+      }
     } catch (error) {
       if (!signal.aborted) log({status: "reconciliation_failed", reason: fluxerFailure(error)});
     }
@@ -183,11 +186,23 @@ export class AlertRunner {
           const at = this.clock();
           return eligible(at) && included.every(candidate => fresh(candidate, at));
         });
-        record(included, row.state === "unknown" ? "unknown" : "sent");
+        const outcome: AlertOutcomeKind = row.state === "sent" || row.state === "deleted"
+          ? "sent"
+          : row.state === "unknown"
+            ? "unknown"
+            : "expired";
+        record(included, outcome);
         log({type, key, status: row.state, included: included.length, message: row.message});
       } catch (error) {
         const state = transport.get(key)?.state;
-        record(included, state === "unknown" ? "unknown" : state === "sent" ? "sent" : "send_failed");
+        const outcome: AlertOutcomeKind = state === "sent" || state === "deleted"
+          ? "sent"
+          : state === "unknown"
+            ? "unknown"
+            : error instanceof FluxerError && error.code === "delivery_cancelled"
+              ? "expired"
+              : "send_failed";
+        record(included, outcome);
         if (!signal.aborted) log({type, key, status: state ?? "send_failed",
           reason: fluxerFailure(error)});
       } finally {

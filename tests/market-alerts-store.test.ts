@@ -266,3 +266,58 @@ test("alert_outcomes records, updates idempotently on conflict, queries windows,
     assert.deepEqual(store.outcomes(1, 0, 100), []);
   } finally { db.close(); }
 });
+
+test("AlertStore.outcomes and syncReconciledOutcomes reflect reconciled sent and deleted deliveries without altering sibling outcomes", () => {
+  const {db, store, journal} = open(":memory:", false);
+  db.exec(`CREATE TABLE current_league (singleton INTEGER PRIMARY KEY, id TEXT NOT NULL, generation INTEGER NOT NULL);
+    INSERT INTO current_league VALUES (1, 'league', 1); ${deliverySchema} ${alertSchema} ${alertOutcomesSchema}`);
+  try {
+    confirm(store, "item-a", 10, "established");
+    const r1 = reserve(store, 11, "item_price", ["item-a"], 1000, 5);
+    assert.equal(r1.state, "reserved");
+    if (r1.state !== "reserved") return;
+    journalAttempt(journal, r1.key, 1000);
+
+    const itemOutcome = {
+      type: "item_price" as const, marketGroup: "socketables", signalKey: "item-a",
+      itemName: "Item A", variant: null, direction: 1 as const, quote: "divine" as const,
+      prevPrice: 2, currPrice: 4, percent: 100, absolute: 2,
+      activityKind: "turnover" as const, activityValue: 500, outcome: "unknown" as const,
+    };
+    const overflowOutcome = {
+      ...itemOutcome, signalKey: "item-overflow", itemName: "Item Overflow", outcome: "message_limit" as const,
+    };
+    store.recordOutcomes(1, 11, day, "established", 1500, [itemOutcome, overflowOutcome]);
+
+    // Reconcile delivery to sent -> read-only outcomes() immediately shows 'sent' for unknown only.
+    journal.sent(target.instance, target.bot, r1.key, "msg-11", 2000);
+    const afterReconcile = store.outcomes(1, 11, 11)!;
+    assert.equal(afterReconcile.find(r => r.signalKey === "item-a")?.outcome, "sent");
+    assert.equal(afterReconcile.find(r => r.signalKey === "item-overflow")?.outcome, "message_limit");
+
+    // syncReconciledOutcomes persists 'sent' and updates recordedAt on unknown rows only.
+    assert.equal(store.syncReconciledOutcomes(2500), 1);
+    assert.equal(store.syncReconciledOutcomes(2600), 0);
+    const persisted = db.prepare("SELECT signalKey, outcome, recordedAt FROM alert_outcomes ORDER BY signalKey")
+      .all() as Array<{ signalKey: string; outcome: string; recordedAt: number }>;
+    assert.deepEqual(persisted.map(r => ({...r})), [
+      { signalKey: "item-a", outcome: "sent", recordedAt: 2500 },
+      { signalKey: "item-overflow", outcome: "message_limit", recordedAt: 1500 },
+    ]);
+
+    // Retention deletion ('deleted' in fluxer_delivery) also resolves 'unknown' outcomes to 'sent'.
+    confirm(store, "currency/divine", 12, "established");
+    const r2 = reserve(store, 13, "currency_rate", ["currency/divine"], 3000, 5);
+    assert.equal(r2.state, "reserved");
+    if (r2.state !== "reserved") return;
+    journalAttempt(journal, r2.key, 3000, "sent");
+    journal.deleted(target.instance, target.bot, r2.key);
+    store.recordOutcomes(1, 13, day, "established", 3500, [{
+      type: "currency_rate", marketGroup: "core_currency", signalKey: "currency/divine",
+      itemName: "Divine Orb", variant: null, direction: 1, quote: "exalted",
+      prevPrice: 400, currPrice: 500, percent: 25, absolute: 100,
+      activityKind: null, activityValue: null, outcome: "unknown",
+    }]);
+    assert.equal(store.outcomes(1, 13, 13)?.[0]?.outcome, "sent");
+  } finally { db.close(); }
+});

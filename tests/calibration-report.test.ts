@@ -4,8 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { AlertRunner } from "../dist/alerts/runner.js";
 import { buildCalibrationReport } from "../dist/calibration/report.js";
 import { main } from "../dist/cli.js";
+import { OwnedMessages } from "../dist/fluxer/delivery.js";
+import { FluxerRest } from "../dist/fluxer/rest.js";
+import { MarketAnalytics } from "../dist/market-analytics/service.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { marketHour } from "../dist/market-data/model.js";
 import { MarketStore, databaseName } from "../dist/market-data/store.js";
@@ -14,7 +18,63 @@ import { HOUR } from "../dist/shared.js";
 
 const currency = { type: "Currency", family: "exchange" as const };
 const runes = { type: "Runes", family: "exchange" as const };
+const essence = { type: "Essences", family: "exchange" as const };
 const fragments = { type: "Fragments", family: "exchange" as const };
+const target = { instance: "https://fluxer.example/api", guild: "100", channel: "101" };
+const bot = "102";
+
+function remoteMessage(id: string, at: number, payload: { content?: string; embeds?: unknown[] }) {
+  return {
+    id,
+    channel_id: target.channel,
+    guild_id: target.guild,
+    author: { id: bot, bot: true },
+    type: 0,
+    content: payload.content ?? "",
+    timestamp: new Date(at).toISOString(),
+    embeds: payload.embeds ?? [],
+    pinned: false,
+    attachments: [],
+    mentions: [],
+    mention_roles: [],
+    mention_everyone: false,
+  };
+}
+
+function makeAlertHarness(
+  store: MarketStore,
+  config: ReturnType<typeof marketConfig>,
+  clockRef: { now: number },
+  shouldFailPost?: (callIndex: number) => boolean,
+) {
+  let posts = 0;
+  const deliveredKeys: Array<{ type: string; day: string; key: string }> = [];
+  const rest = new FluxerRest(target.instance, "test-secret", {
+    now: () => clockRef.now,
+    fetch: async (_url, init) => {
+      if (init.method === "GET") return Response.json([]);
+      posts++;
+      if (shouldFailPost?.(posts)) throw Error("network drop");
+      const body = JSON.parse(String(init.body));
+      return Response.json(remoteMessage(String(5000 + posts), clockRef.now, body));
+    },
+  });
+  const runner = new AlertRunner(
+    store,
+    new MarketAnalytics(store, config),
+    config,
+    target,
+    async () => new OwnedMessages(store.delivery, rest, bot, target.guild, target.channel, null, () => clockRef.now),
+    entry => {
+      if ((entry.status === "sent" || entry.status === "unknown") && typeof entry.key === "string") {
+        deliveredKeys.push({ type: String(entry.type), day: String(entry.day), key: entry.key });
+      }
+    },
+    undefined,
+    () => clockRef.now,
+  );
+  return { runner, deliveredKeys, getPosts: () => posts };
+}
 
 function item(source: { type: string; family: "exchange" | "stash" }, id: string, name = id) {
   return {
@@ -302,4 +362,298 @@ test("calibration-report bounds arrays and CLI supports --days validation", asyn
   await assert.rejects(() => main(["calibration-report", "--days", "0"]), /--days/);
   await assert.rejects(() => main(["calibration-report", "--days", "abc"]), /--days/);
   await assert.rejects(() => main(["calibration-report", "--unknown"]), /Usage:/);
+});
+
+test("calibration-report preserves 6h history across long unchanged streaks (parity with AlertRunner)", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const start = Date.UTC(2026, 11, 1, 0, 5);
+  const clockRef = { now: start };
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", start - 200 * HOUR));
+  const { runner, getPosts } = makeAlertHarness(store, config, clockRef);
+  const signal = new AbortController().signal;
+
+  // Hour 0: changed snapshot at 2 Div.
+  save(store, league, runes, start, [["rune-unchanged", 2, 500, "Unchanged Streak Rune"]]);
+  const changedAt = start;
+  const fp = String(start);
+  await runner.evaluate(marketHour(start), signal);
+
+  // Hours 1..35: 35 consecutive unchanged polls pointing back to hour 0 (> LOOKBACK_HOURS).
+  for (let h = 1; h <= 35; h++) {
+    const at = start + h * HOUR;
+    clockRef.now = at;
+    store.recordOverview(league, {
+      ...health("Runes", "exchange", at, "unchanged"),
+      lastSuccessAt: at,
+      lastChangedAt: changedAt,
+      fingerprint: fp,
+    });
+    await runner.evaluate(marketHour(at), signal);
+  }
+
+  // Hours 36 and 37: two independent changed spikes at 3 Div (+50%).
+  for (const h of [36, 37]) {
+    const at = start + h * HOUR;
+    clockRef.now = at;
+    save(store, league, runes, at, [["rune-unchanged", 3, 500, "Unchanged Streak Rune"]]);
+    await runner.evaluate(marketHour(at), signal);
+  }
+
+  assert.equal(getPosts(), 1);
+  const actualOutcomes = store.alerts.outcomes(league!.generation, marketHour(start), marketHour(clockRef.now))!;
+  assert.equal(actualOutcomes.filter(r => r.outcome === "sent").length, 1);
+
+  const report = buildCalibrationReport(store, config, clockRef.now);
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  assert.equal(base6h.totalConfirmed, 1);
+  assert.equal(base6h.totalFired, 1);
+  assert.equal(base6h.totalMessages, 1);
+  assert.equal(base6h.topExamples[0]!.itemName, "Unchanged Streak Rune");
+});
+
+test("calibration-report counts quota pressure in delivery messages rather than individual signals", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const start = Date.UTC(2026, 11, 1, 0, 5);
+  const clockRef = { now: start };
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", start));
+  let failPost = false;
+  const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef, () => failPost);
+  const signal = new AbortController().signal;
+
+  // Day 1 (2026-12-01 UTC / Riga): 5 items confirm together in hour 7 -> 1 batched item_price message.
+  for (let h = 0; h <= 7; h++) {
+    const at = start + h * HOUR;
+    clockRef.now = at;
+    const price = h < 6 ? 2 : 3;
+    save(
+      store,
+      league,
+      runes,
+      at,
+      Array.from({ length: 5 }, (_, i) => [`batch-rune-${i + 1}`, price, 500, `Batch Rune ${i + 1}`]),
+    );
+    await runner.evaluate(marketHour(at), signal);
+  }
+
+  // Day 2 (2026-12-02): 5 distinct hours each confirm 1 item (4 sent + 1 unknown) -> 5 messages (hits item budget = 5).
+  const day2 = start + 24 * HOUR;
+  for (let h = -6; h <= 7; h++) {
+    const at = day2 + h * HOUR;
+    clockRef.now = at;
+    failPost = h === 7;
+    const rows: Array<[string, number, number, string]> = [];
+    for (let slot = 0; slot < 5; slot++) {
+      const price = h >= 2 + slot ? 3 : 2;
+      rows.push([`spread-rune-${slot + 1}`, price, 500, `Spread Rune ${slot + 1}`]);
+    }
+    save(store, league, runes, at, rows);
+    await runner.evaluate(marketHour(at), signal);
+  }
+
+  assert.equal(deliveredKeys.length, 6);
+  const report = buildCalibrationReport(store, config, clockRef.now);
+  const actualDay = report.actualAlertOutcomes!.byLocalDay!;
+  assert.equal(actualDay.daysWithConfirmed, 2);
+  assert.equal(actualDay.itemMessagesPerDay.min, 1);
+  assert.equal(actualDay.itemMessagesPerDay.max, 5);
+  assert.equal(actualDay.itemDaysAtQuota, 1);
+
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  assert.equal(base6h.totalConfirmed, 20);
+  assert.equal(base6h.totalFired, 10);
+  assert.equal(base6h.totalMessages, 6);
+  assert.equal(base6h.quotaPressure.daysEvaluated, 2);
+  assert.equal(base6h.quotaPressure.itemMessagesPerDay.min, 1);
+  assert.equal(base6h.quotaPressure.itemMessagesPerDay.max, 5);
+  assert.equal(base6h.quotaPressure.itemDaysOverBudget, 0);
+
+  // If budget were tightened to 4, Day 2 (5 messages) exceeds budget while Day 1 (5 signals in 1 message) does not.
+  const tightConfig = marketConfig({
+    league_warmup: { skip_for_league_id: "Trade" },
+    alerts: { daily_budgets: { item_price: 4 } },
+  });
+  const tightReport = buildCalibrationReport(store, tightConfig, clockRef.now);
+  const tightBase = tightReport.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+  assert.equal(tightBase.quotaPressure.itemDaysOverBudget, 1);
+});
+
+test("calibration-report Daily excludes items missing from the latest snapshot and stale/unavailable sources (parity with MarketAnalytics)", t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  // 2026-12-01 07:00 UTC = 09:00 Europe/Riga (Daily slot).
+  const slotAt = Date.UTC(2026, 11, 2, 7, 0);
+  const refAt = slotAt - 24 * HOUR;
+  const config = marketConfig();
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", refAt));
+
+  // Runes: present at refAt (2 Div) and at slotAt - 1h (4 Div, +100%), then vanishes from the changed snapshot at slotAt!
+  save(store, league, runes, refAt, [["vanishing-rune", 2, 500, "Vanishing Rune"]]);
+  save(store, league, runes, slotAt - HOUR, [["vanishing-rune", 4, 500, "Vanishing Rune"]]);
+  save(store, league, runes, slotAt, [["steady-rune", 2, 500, "Steady Rune"]]);
+
+  // Essences: eligible +100% gainer at slotAt - 1h, then source poll at slotAt is 'stale'.
+  save(store, league, essence, refAt, [["stale-essence", 2, 500, "Stale Essence"]]);
+  save(store, league, essence, slotAt - HOUR, [["stale-essence", 4, 500, "Stale Essence"]]);
+  store.recordOverview(league, health("Essences", "exchange", slotAt, "stale"));
+
+  const analyticsDaily = new MarketAnalytics(store, config).daily(slotAt)!;
+  assert.equal(analyticsDaily.movers.socketables.gainers.length, 0);
+  assert.equal(analyticsDaily.movers.crafting.gainers.length, 0);
+
+  const report = buildCalibrationReport(store, config, slotAt + 5 * 60_000, { days: 1 });
+  assert.equal(report.dailyCalibration!.daysEvaluated, 1);
+  assert.equal(report.dailyCalibration!.byGroup.socketables.gainersPerDay.max, 0);
+  assert.equal(report.dailyCalibration!.byGroup.crafting.gainersPerDay.max, 0);
+});
+
+test("calibration-report 1.0x matches live AlertRunner and MarketAnalytics.daily on a multi-day fixture", async t => {
+  const store = new MarketStore(":memory:");
+  t.after(() => store.close());
+  const start = Date.UTC(2026, 11, 1, 0, 5); // 00:05 UTC -> Daily slots at 07:00 UTC (h=7, h=31)
+  const clockRef = { now: start };
+  const config = marketConfig({ league_warmup: { skip_for_league_id: "Trade" } });
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", start));
+  const { runner, deliveredKeys } = makeAlertHarness(store, config, clockRef);
+  const signal = new AbortController().signal;
+
+  const dailySnapshots = new Map<number, ReturnType<MarketAnalytics["daily"]>>();
+  let prevFragChangedAt = start;
+  let prevFragFp = "";
+
+  for (let h = 0; h <= 36; h++) {
+    const at = start + h * HOUR;
+    clockRef.now = at;
+    // Currency: divine rate jumps +30% at h=8..9 (confirms at h=9, cooldown 12h), then flat.
+    const divineEx = h < 8 ? 100 : 130;
+    save(store, league, currency, at, [["divine", divineEx, null, "Divine Orb"]], {
+      primary: "exalted",
+      rates: { divine: 1 / divineEx, exalted: 1 },
+    });
+
+    // Socketables: 2 items spike at h=12..13 (batched into 1 message), then cooldown; 1 item rises steadily for Daily at h=31.
+    const batchPrice = h < 12 ? 2 : 3;
+    const dailyPrice = h < 31 ? 2 : 3;
+    save(store, league, runes, at, [
+      ["pair-a", batchPrice, 500, "Pair A"],
+      ["pair-b", batchPrice, 500, "Pair B"],
+      ["daily-steady", dailyPrice, 500, "Daily Steady"],
+    ]);
+
+    // Boss fragments: unchanged at h=20, top-5 fragment spikes at h=22..23.
+    const bossSpike = h < 22 ? 2 : 3;
+    if (h === 20) {
+      store.recordOverview(league, {
+        ...health("Fragments", "exchange", at, "unchanged"),
+        lastSuccessAt: at,
+        lastChangedAt: prevFragChangedAt,
+        fingerprint: prevFragFp,
+      });
+    } else {
+      prevFragChangedAt = at;
+      prevFragFp = String(at);
+      save(store, league, fragments, at, [
+        ["ancient-crisis-fragment", bossSpike, 1000, "Ancient Crisis Fragment"],
+        ["faded-crisis-fragment", 2, 900, "Faded Crisis Fragment"],
+      ]);
+    }
+
+    await runner.evaluate(marketHour(at), signal);
+
+    // Check live Daily at 07:00 UTC (h=7 and h=31).
+    if (h === 7 || h === 31) {
+      dailySnapshots.set(h, new MarketAnalytics(store, config).daily(at - 5 * 60_000));
+    }
+  }
+
+  const report = buildCalibrationReport(store, config, clockRef.now);
+  const actualRows = store.alerts.outcomes(league!.generation, marketHour(start), marketHour(clockRef.now))!;
+  const base6h = report.alertSimulation!.grid6h.find(g => g.scale === 1)!;
+
+  assert.equal(base6h.totalConfirmed, actualRows.length);
+  assert.equal(base6h.totalFired, actualRows.filter(r => r.outcome === "sent").length);
+  assert.equal(base6h.totalMessages, deliveredKeys.length);
+
+  // Verify live Daily gainers count matches calibration-report across both Daily slots.
+  const liveSocketGainers = [...dailySnapshots.values()].map(d => d!.movers.socketables.gainers.length);
+  assert.equal(report.dailyCalibration!.daysEvaluated, liveSocketGainers.length);
+  assert.equal(report.dailyCalibration!.byGroup.socketables.gainersPerDay.max, Math.max(...liveSocketGainers));
+  assert.equal(report.dailyCalibration!.byGroup.socketables.gainersPerDay.min, Math.min(...liveSocketGainers));
+});
+
+test("calibration-report reflects reconciled delivery states (sent and deleted) on a read-only database", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "reporter-cal-reconcile-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "market.sqlite");
+  const now = Date.UTC(2026, 11, 2, 12, 5);
+  const hour1 = marketHour(now - 2 * HOUR);
+  const hour2 = marketHour(now);
+
+  const store = new MarketStore(path);
+  const league = store.recordDiscovery(null, { id: "Trade", name: "Trade" }, null, health("leagues", "discovery", now - 48 * HOUR));
+  save(store, league, runes, now - 2 * HOUR, [["rune-a", 2, 500], ["rune-b", 2, 500]]);
+
+  for (const [hour, keyId] of [[hour1, "rune-a"], [hour2, "rune-b"]] as const) {
+    const at = hour * HOUR;
+    store.alerts.evaluate(league!.generation, hour - 1, "established", [{ key: keyId, direction: 1, observedAt: at - HOUR }]);
+    store.alerts.evaluate(league!.generation, hour, "established", [{ key: keyId, direction: 1, observedAt: at }]);
+    const res = store.alerts.reserve({
+      generation: league!.generation,
+      hour,
+      type: "item_price",
+      day: "2026-12-02",
+      now: at,
+      eligibleUntil: at + 60_000,
+      limit: 5,
+      target: { ...target, bot },
+      signals: [{ key: keyId, cooldownMs: 6 * HOUR }],
+    });
+    assert.equal(res.state, "reserved");
+    if (res.state !== "reserved") continue;
+    store.delivery.reserve(target.instance, bot, {
+      key: res.key,
+      guild: target.guild,
+      channel: target.channel,
+      digest: `digest-${hour}`,
+      nonce: `nonce-${hour}`,
+      eligibleUntil: at + 60_000,
+      requestedAt: at,
+    });
+    store.delivery.claim(target.instance, bot, res.key, at, null);
+    store.alerts.recordOutcomes(league!.generation, hour, "2026-12-02", "established", at, [{
+      type: "item_price",
+      marketGroup: "socketables",
+      signalKey: keyId,
+      itemName: keyId,
+      variant: null,
+      direction: 1,
+      quote: "divine",
+      prevPrice: 2,
+      currPrice: 4,
+      percent: 100,
+      absolute: 2,
+      activityKind: "turnover",
+      activityValue: 500,
+      outcome: "unknown",
+    }]);
+    // Reconcile directly in fluxer_delivery without rewriting alert_outcomes (simulating retention/bot reconcile).
+    store.delivery.sent(target.instance, bot, res.key, `msg-${hour}`, at + 5_000);
+    if (hour === hour2) store.delivery.deleted(target.instance, bot, res.key);
+  }
+  store.close();
+
+  const ro = new MarketStore(path, true);
+  try {
+    const report = buildCalibrationReport(ro, marketConfig(), now);
+    const outcomes = report.actualAlertOutcomes!;
+    assert.equal(outcomes.totalConfirmed, 2);
+    assert.equal(outcomes.byPhaseAndGroup[0]!.counts.sent, 2);
+    assert.equal(outcomes.byPhaseAndGroup[0]!.counts.unknown, undefined);
+    assert.ok(outcomes.recentSamples.every(s => s.outcome === "sent"));
+  } finally {
+    ro.close();
+  }
 });

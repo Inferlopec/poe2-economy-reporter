@@ -377,17 +377,39 @@ export class AlertStore {
     });
   }
 
+  syncReconciledOutcomes(recordedAt: number): number {
+    if (!validInt(recordedAt) || recordedAt < 0) throw Error("Invalid alert outcome timestamp");
+    if (!this.hasOutcomesTable()) return 0;
+    return this.transaction(() => Number(this.db.prepare(`
+      UPDATE alert_outcomes
+      SET outcome = 'sent', recordedAt = ?
+      WHERE outcome = 'unknown' AND EXISTS (
+        SELECT 1 FROM fluxer_delivery d
+        WHERE d.key = 'alert/' || alert_outcomes.generation || '/' || alert_outcomes.hour || '/' || alert_outcomes.type
+          AND d.state IN ('sent', 'deleted')
+      )
+    `).run(recordedAt).changes));
+  }
+
   outcomes(generation: number, fromHour: number, toHour: number): AlertOutcomeRow[] | null {
     if (!validInt(generation) || generation < 0 || !validInt(fromHour) || !validInt(toHour))
       throw Error("Invalid alert outcome query");
     if (!this.hasOutcomesTable()) return null;
     return this.db.prepare(`
-      SELECT generation, hour, day, phase, type, marketGroup, signalKey, itemName, variant,
-        direction, quote, prevPrice, currPrice, percent, absolute, activityKind, activityValue,
-        outcome, recordedAt
-      FROM alert_outcomes
-      WHERE generation = ? AND hour BETWEEN ? AND ?
-      ORDER BY hour, signalKey
+      SELECT o.generation, o.hour, o.day, o.phase, o.type, o.marketGroup, o.signalKey, o.itemName, o.variant,
+        o.direction, o.quote, o.prevPrice, o.currPrice, o.percent, o.absolute, o.activityKind, o.activityValue,
+        CASE
+          WHEN o.outcome = 'unknown' AND EXISTS (
+            SELECT 1 FROM fluxer_delivery d
+            WHERE d.key = 'alert/' || o.generation || '/' || o.hour || '/' || o.type
+              AND d.state IN ('sent', 'deleted')
+          ) THEN 'sent'
+          ELSE o.outcome
+        END AS outcome,
+        o.recordedAt
+      FROM alert_outcomes o
+      WHERE o.generation = ? AND o.hour BETWEEN ? AND ?
+      ORDER BY o.hour, o.signalKey
     `).all(generation, fromHour, toHour) as unknown as AlertOutcomeRow[];
   }
 
