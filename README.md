@@ -2,15 +2,13 @@
 
 PoE2 Economy Reporter is a self-hosted TypeScript service that collects hourly Path of Exile 2 market data from poe.ninja, stores current-league history in SQLite, and publishes reports and item lookups through one Fluxer bot.
 
-## Current implementation
+## Channels
 
-The current checkout includes the standalone market collector, shared analytics, Daily reports, Market commands, the Chase watchlist, price alerts, and message cleanup. See the [roadmap](docs/ROADMAP.md) for remaining launch calibration work.
-
-| Channel | Current use |
+| Channel | Purpose |
 | --- | --- |
 | `#daily` | Scheduled rates, eligible market movements, and source health |
 | `#market` | Pinned command guide and `!poe` rate, price, history, ranking, Chase, and selection commands |
-| `#chase_items` | Persistent cards and one pinned watchlist index |
+| `#chase_items` | Persistent watchlist cards and one pinned watchlist index |
 | `#alerts` | Confirmed six-hour currency-rate and item-price moves |
 
 ## Architecture
@@ -36,13 +34,11 @@ flowchart LR
 
 ## Installation and operation
 
-Follow the [installation guide](docs/INSTALLATION.md) for the image-based Docker Compose setup, least-privilege Fluxer permissions, configuration preflight, upgrades, health checks, diagnostics, and recovery. The default Compose file pins the `0.4.0-rc.3` Linux/amd64 image for release. A separate overlay is available for source builds during release preparation and development.
+Follow the [installation guide](docs/INSTALLATION.md) for the Docker Compose setup, least-privilege Fluxer permissions, preflight checks, upgrades, diagnostics, and recovery. The default Compose file pins the `0.4.0-rc.3` Linux/amd64 image; a separate overlay builds from source.
 
 ## Daily report
 
-Daily publishes at 09:00 `Europe/Riga` by default, with up to 57 positions across three thematic messages. It uses available fresh data when a source is degraded and does not publish a second report when a source recovers. Copy [config.market.example.yaml](config.market.example.yaml) to `config.market.yaml` and enable the read-only mount in `compose.yaml` to change the timezone, schedule, catch-up window, colors, or ranking thresholds. Set `daily.enabled: false` to run collection and Market commands without a Daily channel.
-
-The scheduler checks every 30 seconds. A late start can capture the current day's report for up to three hours after its scheduled time, ending by local midnight. Delivery resumes within that window using the saved report.
+Daily publishes at `09:00` `Europe/Riga` by default, with up to 57 positions across three thematic messages. It uses available fresh data when a source is degraded and does not publish a second report when a source recovers. Copy [config.market.example.yaml](config.market.example.yaml) to `config.market.yaml` and enable the read-only mount in [compose.yaml](compose.yaml) to adjust the timezone, schedule, catch-up window (default 3 hours, ending by local midnight), colors, or thresholds. Set `daily.enabled: false` to run without `#daily`.
 
 ## Market commands
 
@@ -59,42 +55,46 @@ The scheduler checks every 30 seconds. A late start can capture the current day'
 | `!poe chase list` | Show tracked variants, prices, 24h changes, and card links |
 | `!poe select <number>` | Resolve the latest ambiguous item request |
 
-Search supports source variants, partial matches, and bounded typo matching. Ambiguous choices are scoped to your account, channel, and league, and expire after five minutes. Charts show actual coverage and gaps; missing or stale data is not filled in. See [market data contracts](docs/integrations/POE_NINJA.md) and [analytics decisions](docs/decisions/MARKET_ANALYTICS.md) for detailed behavior.
+Search supports source variants, aliases (`div`, `ex`), partial matches, and bounded typo matching. Ambiguous selections are scoped per user, channel, and league, and expire after five minutes. Charts display actual coverage and gaps without interpolation.
 
-Everyone who can use Market commands can manage Chase. The watchlist starts empty and tracks up to ten variants by default. Change the limit with `chase.max_items` (1–12). The bot creates the pinned index and updates cards after hourly collection. Removed variants keep their market price history for the current league.
+Everyone who can use Market commands can manage Chase. The watchlist starts empty and tracks up to ten variants by default (`chase.max_items`, 1–12). Removed variants keep their price history until league rollover.
 
 ## Market alerts
 
-The bot evaluates fresh snapshots after hourly collection. A qualifying six-hour rise or fall needs two independent confirmations. The default local-day limits are three currency-rate messages and five item-price messages. Alerts group signals by type without mentions and include a Chase link when the bot can verify the card. Configure the thresholds and budgets in [config.market.example.yaml](config.market.example.yaml), or set `alerts.enabled: false` to disable publication. See the [price-alert rules and League Warmup schedule](docs/SPECIFICATION.md#9-alerts).
+The bot evaluates fresh snapshots after each completed hourly collection cycle. Qualifying six-hour moves require two consecutive independent confirmations. Default local-day budgets are 3 currency-rate messages and 5 item-price messages, grouped by type without mentions and linked to Chase cards when available. Configure thresholds, budgets, and 7-day League Warmup multipliers in [config.market.example.yaml](config.market.example.yaml), or disable with `alerts.enabled: false`.
 
 ## Lifecycle and cleanup
 
-The reporter checks bot-owned messages hourly. By default, Daily reports and Alerts expire after 72 hours and Market responses after 24 hours. Active Chase cards and the pinned index have no expiry. The bot removes Market commands after it confirms every part of the reply, including error replies. Configure the message lifetimes and cleanup interval in [config.market.example.yaml](config.market.example.yaml). See the [command cleanup rules](docs/SPECIFICATION.md#10-fluxer-integration-and-message-retention) and [lifecycle decisions](docs/decisions/LIFECYCLE.md).
+Bot-owned messages are checked hourly. Default lifetimes are 72 hours for Daily and Alerts and 24 hours for Market bot replies; active Chase cards, the Chase index, and the pinned Market welcome do not expire. Completed `!poe` commands in `#market` are deleted only after Fluxer confirms every part of the bot's reply.
 
-## Standalone collector
+## CLI & standalone collector
 
-The collector can run separately with its own SQLite volume:
+| Command | Purpose |
+| --- | --- |
+| `node dist/cli.js start` | Run the full Fluxer reporter and hourly market collector (default) |
+| `node dist/cli.js check` | Validate `.env` and optional `config.market.yaml` offline |
+| `node dist/cli.js collect [--once]` | Run the standalone market collector (`--once` for one pass) |
+| `node dist/cli.js market-status [--health \| --clear-provider-block]` | Show league, Warmup, source health, DB/WAL, delivery & 24h request diagnostics, check health, or clear an HTTP 403 block |
+| `node dist/cli.js calibration-report [--days <N>]` | Emit read-only JSON alert calibration and threshold-simulation diagnostics |
+| `node dist/cli.js --version` | Print application version |
+
+Standalone collector Compose commands:
 
 ```sh
 docker compose -f compose.market.yaml up -d
 docker compose -f compose.market.yaml exec market node dist/cli.js market-status
 ```
 
-The published image is the default. To build from source, use `-f compose.market.yaml -f compose.market.build.yaml`.
-
-Locally, use `npm run build` and `node dist/cli.js collect`; add `--once` for one pass. `market-status` reports the league, Warmup phase, coverage, source health, delivery and cleanup state, Chase, SQLite allocation, WAL size, attachment diagnostics, and bounded poe.ninja request diagnostics. `market-status --health` checks the database for the container healthcheck. If poe.ninja returns HTTP 403, stop the collector, resolve the access issue, then use `market-status --clear-provider-block` on the same database before restarting. See the [poe.ninja contract](docs/integrations/POE_NINJA.md) for coverage and source limitations.
+Use `-f compose.market.yaml -f compose.market.build.yaml` to build from source.
 
 ## Third-party Data & API Usage
 
-This is an independent, self-hosted application intended primarily for personal, non-commercial use. It is not affiliated with poe.ninja or Grinding Gear Games. It reads documented public poe.ninja economy endpoints, observes cache and rate-limit responses, and stores current-league market history in the operator's local SQLite database. Generated reports and command replies are sent to the Fluxer community configured by the operator. The application does not provide a public market-data API or distribute accumulated market databases.
+This is an independent, self-hosted application intended primarily for personal, non-commercial use, not affiliated with poe.ninja or Grinding Gear Games. It reads documented public poe.ninja economy endpoints, respects HTTP cache and rate-limit responses, stores current-league history in a local SQLite database, and exposes no public market-data API or database export.
 
-Public endpoint documentation and the [poe.ninja Terms of Service](https://poe.ninja/terms/) describe different aspects of API access and material use. The project does not treat public endpoint access or personal use as an unrestricted right to retain, display, redistribute, or commercially use provider data. Review the [poe.ninja API reference](https://poe.ninja/docs/api) and Terms, and follow all applicable third-party policies. The operator is responsible for that review and compliance. See the [project's detailed provider notes](docs/integrations/POE_NINJA.md).
+Review the [poe.ninja API reference](https://poe.ninja/docs/api) and [poe.ninja Terms of Service](https://poe.ninja/terms/) and ensure your usage complies with all applicable third-party policies.
 
-## Project documentation
+## Documentation
 
-- [Specification](docs/SPECIFICATION.md) — approved product behavior, defaults, and open decisions.
-- [Roadmap](docs/ROADMAP.md) — milestone status and remaining acceptance criteria.
-- [Integration guides](docs/integrations/README.md) — current poe.ninja and Fluxer contracts.
-- [Implementation decisions](docs/decisions/README.md) — recorded choices and rationale.
-- [Verification records](docs/verification/README.md) — dated integration and benchmark evidence.
+- [Installation and operation](docs/INSTALLATION.md) — Docker Compose setup, Fluxer permissions, upgrades, recovery, and troubleshooting.
 - [Changelog](CHANGELOG.md) — user-visible changes by release.
+- [AGENTS.md](AGENTS.md) — repository instructions and domain contract map for contributors and coding agents.
