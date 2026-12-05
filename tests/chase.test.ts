@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { ChaseService } from "../dist/chase/service.js";
 import { chaseIndexSlot } from "../dist/chase/store.js";
@@ -9,6 +10,7 @@ import { chaseChannel } from "../dist/fluxer/config.js";
 import { OwnedMessages } from "../dist/fluxer/delivery.js";
 import { validateMessage } from "../dist/fluxer/message.js";
 import { FluxerRest } from "../dist/fluxer/rest.js";
+import { stripAnsi } from "../dist/market-analytics/display.js";
 import { MarketAnalytics } from "../dist/market-analytics/service.js";
 import { MarketCommands, parseMarketCommand } from "../dist/market-commands/commands.js";
 import { marketConfig } from "../dist/market-data/config.js";
@@ -16,6 +18,7 @@ import { marketHour } from "../dist/market-data/model.js";
 import { MarketStore } from "../dist/market-data/store.js";
 import { HOUR } from "../dist/shared.js";
 import { poll, sample, seedMarketCommandExample } from "./fixtures/market-command-example.mjs";
+import { restoreLegacyChaseEntries } from "./fixtures/market-schema.mjs";
 
 const start = Date.UTC(2026, 11, 1, 10);
 const target = { instance: "https://fluxer.example/api", webURL: "https://fluxer.example",
@@ -140,9 +143,13 @@ function setup(t, persist = false, seed = true) {
     get store() { return store; },
     get analytics() { return runtime.analytics; },
     at(time: number) { clock = time; runtime.chase.collected(marketHour(clock)); },
-    restart() {
+    restart(beforeOpen?: (db: DatabaseSync) => void) {
       assert.ok(dir);
       store.close();
+      if (beforeOpen) {
+        const db = new DatabaseSync(path);
+        try { beforeOpen(db); } finally { db.close(); }
+      }
       store = new MarketStore(path);
       runtime = attach();
     },
@@ -158,7 +165,8 @@ function setup(t, persist = false, seed = true) {
   };
 }
 
-const field = (message: any, name: string) => message.embeds[0].fields.find(field => field.name === name).value;
+const plain = (message: any) => stripAnsi(message.embeds[0].description);
+const historyLine = (message: any) => plain(message).split("\n").find((line: string) => line.startsWith("-# 7d history:")) ?? "";
 
 test("Chase validates configuration and publishes exactly one pinned empty index on startup and restart", async t => {
   assert.equal(marketConfig().chase.maxItems, 10);
@@ -215,7 +223,7 @@ test("Chase shares M5 selection, distinguishes variants, and enforces the ten-it
   await ctx.refresh();
   assert.equal(ctx.server.messages.size, 11);
   assert.equal(ctx.index().embeds[0].title, "Chase Items · 10/10");
-  const baseline = ctx.store.chase.list().find(entry => entry.baseline === 3 && entry.itemKey.includes("example-bow"));
+  const baseline = ctx.store.chase.list().find(entry => entry.baselineDivine === 3 && entry.itemKey.includes("example-bow"));
   assert.ok(baseline);
   ctx.at(start + HOUR + 100);
   assert.match(ctx.run(`!poe chase add ${bow1}`, "212").content, /Already tracking \[.*\]\(https:\/\//);
@@ -229,10 +237,10 @@ test("fresh same-price observations and validations replace the PNG in place; ou
   await ctx.refresh();
   const first = ctx.card(affordable.name);
   const unpriced = ctx.card(noPrice.name);
-  assert.match(first.embeds[0].description, /Tracking active/);
-  assert.equal(field(first, "Price when added"), "0.02 Div");
-  assert.equal(field(first, "Since added"), "0 Div · 0%");
-  assert.equal(field(unpriced, "Price when added"), "N/A");
+  assert.match(plain(first), /Tracking active/);
+  assert.match(plain(first), /Baseline\s+8 Ex/);
+  assert.match(plain(first), /Since 01 Dec\s+0%\s+\(0 Ex\)/);
+  assert.match(plain(unpriced), /Baseline\s+N\/A/);
 
   ctx.at(start + HOUR);
   sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...affordable, activity: 4}, {...noPrice, price: 1}]);
@@ -240,8 +248,8 @@ test("fresh same-price observations and validations replace the PNG in place; ou
   const second = ctx.card(affordable.name);
   assert.equal(second.id, first.id);
   assert.notEqual(second.attachments[0].id, first.attachments[0].id);
-  assert.equal(field(ctx.card(noPrice.name), "Price when added"), "N/A");
-  assert.equal(field(ctx.card(noPrice.name), "Since added"), "N/A");
+  assert.match(plain(ctx.card(noPrice.name)), /Baseline\s+N\/A/);
+  assert.match(plain(ctx.card(noPrice.name)), /Since 01 Dec\s+N\/A/);
   assert.equal(ctx.server.calls.filter(call => call.method === "PATCH" && call.path.endsWith(first.id) && call.upload).length, 1);
 
   ctx.at(start + 2 * HOUR);
@@ -251,15 +259,15 @@ test("fresh same-price observations and validations replace the PNG in place; ou
   await ctx.refresh();
   const renewed = ctx.card(affordable.name);
   assert.notEqual(renewed.attachments[0].id, second.attachments[0].id);
-  assert.match(field(renewed, "History (7d)"), /1 unchanged checks/);
+  assert.match(historyLine(renewed), /1 unchanged/);
   assert.match(renewed.embeds[0].footer.text, /Confirmed unchanged/);
   ctx.at(start + 3 * HOUR);
   ctx.store.recordOverview(ctx.league, poll("Runes", "exchange", ctx.now(), "unavailable"));
   await ctx.refresh();
   let unavailable = ctx.card(affordable.name);
   assert.match(unavailable.embeds[0].description, /Source unavailable/);
-  assert.equal(field(unavailable, "Last known price"), "0.02 Div / 8 Ex");
-  assert.equal(field(unavailable, "History (7d)"), field(renewed, "History (7d)"));
+  assert.match(plain(unavailable), /### 8 Ex \(last known\)/);
+  assert.equal(historyLine(unavailable), historyLine(renewed));
   assert.equal(unavailable.attachments[0].id, renewed.attachments[0].id);
   const patch = ctx.server.calls.findLast(call => call.method === "PATCH" && call.path.endsWith(first.id));
   assert.equal(patch.upload, null);
@@ -276,14 +284,14 @@ test("fresh same-price observations and validations replace the PNG in place; ou
   const rebuilt = ctx.card(affordable.name);
   assert.notEqual(rebuilt.id, unavailable.id);
   assert.equal(rebuilt.attachments.length, 1);
-  assert.equal(field(rebuilt, "History (7d)"), field(renewed, "History (7d)"));
+  assert.equal(historyLine(rebuilt), historyLine(renewed));
   ctx.at(start + 5 * HOUR);
   sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...affordable, price: 0.03}]);
   await ctx.refresh();
   const resumed = ctx.card(affordable.name);
   assert.equal(resumed.id, rebuilt.id);
   assert.notEqual(resumed.attachments[0].id, rebuilt.attachments[0].id);
-  assert.equal(field(resumed, "Since added"), "+0.01 Div · +50%");
+  assert.match(plain(resumed), /Since 01 Dec\s+\+50%\s+\(\+4 Ex\)/);
 });
 
 test("Chase resumes an interrupted chart replacement using the owned message and durable edit", async t => {
@@ -415,7 +423,7 @@ test("remove while refresh is creating a card durably retires it, retries deleti
   assert.equal(ctx.server.messages.has(retiredCard.id), false);
   const current = ctx.card(affordable.name);
   assert.notEqual(current.id, retiredCard.id);
-  assert.equal(field(current, "Price when added"), "0.05 Div");
+  assert.match(plain(current), /Baseline\s+20 Ex/);
 });
 
 test("rollover during the index create cleans only retired cards and reuses the pinned index", async t => {
@@ -500,27 +508,131 @@ test("chase remove rejects an untracked exact Currency sourceId without removing
   assert.equal(ctx.store.chase.list().length, 0);
 });
 
-test("Chase card and pinned index show Div equivalent for Exalted core currencies >= 1 Div while keeping Ex baselines", async t => {
+test("Chase switches price, baseline, chart and P&L in both directions across 1 Div", async t => {
   const ctx = setup(t);
   ctx.at(start + HOUR);
   sample(ctx.store, ctx.league, "Currency", "exchange", ctx.now(), [
     {id: "divine", name: "Divine Orb", price: 1, activity: 8000},
-    {id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 2.5, activity: 900},
+    {id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 0.75, activity: 900},
   ]);
   assert.match(ctx.run("!poe chase add Perfect Exalted Orb").content, /Now tracking.*Perfect Exalted Orb/);
   await ctx.refresh();
+  const first = ctx.card("Perfect Exalted Orb");
+  assert.match(plain(first), /Baseline\s+300 Ex/);
 
   ctx.at(start + 2 * HOUR);
   sample(ctx.store, ctx.league, "Currency", "exchange", ctx.now(), [
     {id: "divine", name: "Divine Orb", price: 1, activity: 8000},
-    {id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 3, activity: 950},
-  ]);
+    {id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 1, activity: 950},
+  ], "divine", {exalted: 100});
   await ctx.refresh();
 
   const card = ctx.card("Perfect Exalted Orb");
-  assert.equal(field(card, "Price"), "1200 Ex (3 Div)");
-  assert.equal(field(card, "Price when added"), "1000 Ex");
-  assert.equal(field(card, "Since added"), "+200 Ex · +20%");
-  assert.match(ctx.index().embeds[0].description, /1200 Ex \(3 Div\)/);
-  assert.match(ctx.run("!poe chase list").embeds[0].description, /1200 Ex \(3 Div\)/);
+  const cardPlain = plain(card);
+  assert.equal(card.id, first.id);
+  assert.match(cardPlain, /### 1 Div/);
+  assert.match(cardPlain, /Baseline\s+0\.75 Div/);
+  assert.match(cardPlain, /Since 01 Dec\s+\+33\.33%\s+\(\+0\.25 Div\)/);
+  assert.match(ctx.index().embeds[0].description, /\*\*1 Div\*\*/);
+  assert.match(ctx.run("!poe chase list").embeds[0].description, /\*\*1 Div\*\*/);
+  const upload = () => ctx.server.calls.findLast(call => call.upload && call.path.endsWith(card.id));
+  assert.match(upload()?.body.attachments[0].description, /Divine Orb price chart/);
+
+  ctx.at(start + 3 * HOUR);
+  sample(ctx.store, ctx.league, "Currency", "exchange", ctx.now(), [
+    {id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 0.5, activity: 950},
+  ], "divine", {exalted: 1000});
+  await ctx.refresh();
+  const back = ctx.card("Perfect Exalted Orb");
+  assert.equal(back.id, first.id);
+  assert.match(plain(back), /### 500 Ex/);
+  assert.match(plain(back), /Baseline\s+300 Ex/);
+  assert.match(plain(back), /Since 01 Dec\s+\+66\.67%\s+\(\+200 Ex\)/);
+  assert.match(upload()?.body.attachments[0].description, /Exalted Orb price chart/);
+});
+
+test("Chase records an Ex-only baseline and recovers removal of the old chart on the first Div point", async t => {
+  const ctx = setup(t, true);
+  const rune = { ...affordable, id: "ex-rune", name: "Ex Rune" };
+  ctx.at(start + HOUR);
+  sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...rune, price: 200}], "exalted", {});
+  ctx.at(start + 2 * HOUR);
+  sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...rune, price: 210}], "exalted", {});
+  ctx.run("!poe chase add Ex Rune");
+  assert.equal(await ctx.refresh(), false);
+  const first = ctx.card(rune.name);
+  const old = first.attachments[0].id;
+  assert.match(plain(first), /Baseline\s+210 Ex/);
+  assert.equal(ctx.store.chase.list()[0].baselineDivine, null);
+
+  ctx.at(start + 3 * HOUR);
+  sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...rune, price: 1.2}]);
+  const deletePath = `${root}/${first.id}/attachments/${old}`;
+  ctx.server.state.before = async (method, path) => {
+    if (method === "DELETE" && path === deletePath) return Response.json({code: "SERVICE_UNAVAILABLE"}, {status: 503});
+  };
+  assert.equal(await ctx.refresh(), true);
+  assert.equal(ctx.card(rune.name).attachments[0].id, old);
+
+  ctx.restart();
+  ctx.server.state.before = undefined;
+  ctx.server.state.after = (method, path) => {
+    if (method === "DELETE" && path === deletePath) throw Error("Connection interrupted");
+  };
+  assert.equal(await ctx.refresh(), true);
+  assert.deepEqual(ctx.card(rune.name).attachments, []);
+
+  ctx.restart();
+  ctx.server.state.after = undefined;
+  assert.equal(await ctx.refresh(), false);
+  const current = ctx.card(rune.name);
+  assert.equal(current.id, first.id);
+  assert.match(plain(current), /### 1\.2 Div/);
+  assert.match(plain(current), /Baseline\s+210 Ex/);
+  assert.match(historyLine(current), /N\/A/);
+  assert.deepEqual(current.attachments, []);
+
+  ctx.at(start + 4 * HOUR);
+  sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...rune, price: 1.4}]);
+  assert.equal(await ctx.refresh(), false);
+  assert.equal(ctx.card(rune.name).id, first.id);
+  assert.equal(ctx.card(rune.name).attachments.length, 1);
+});
+
+test("Chase v9 upgrades in place and rebases once when the first fresh price is available", async t => {
+  const ctx = setup(t, true);
+  ctx.run("!poe chase add Affordable Rune");
+  await ctx.refresh();
+  const first = ctx.card(affordable.name);
+  const [original] = ctx.store.chase.list();
+  ctx.at(start + 24 * HOUR);
+  ctx.restart(db => {
+    restoreLegacyChaseEntries(db);
+    db.exec("PRAGMA user_version = 9;");
+  });
+  assert.equal(ctx.store.status().schemaVersion, 10);
+  assert.equal(await ctx.refresh(), false);
+  const pending = ctx.card(affordable.name);
+  assert.equal(pending.id, first.id);
+  assert.match(plain(pending), /Baseline\s+N\/A/);
+  assert.match(plain(pending), /Since\s+N\/A/);
+  assert.equal(ctx.store.chase.list()[0].baselineAt, null);
+
+  ctx.at(start + 25 * HOUR);
+  sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...affordable, price: 0.5}]);
+  assert.equal(await ctx.refresh(), false);
+  assert.deepEqual({...ctx.store.chase.list()[0]}, {
+    ...original, baselineAt: ctx.now(), baselineDivine: 0.5, baselineExalted: 200,
+  });
+  const rebased = ctx.card(affordable.name);
+  assert.equal(rebased.id, first.id);
+  assert.match(plain(rebased), /Since 02 Dec\s+0%\s+\(0 Ex\)/);
+
+  ctx.restart();
+  ctx.at(start + 26 * HOUR);
+  sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [{...affordable, price: 2}]);
+  assert.equal(await ctx.refresh(), false);
+  assert.equal(ctx.card(affordable.name).id, first.id);
+  assert.match(plain(ctx.card(affordable.name)), /Since 02 Dec\s+\+300%\s+\(\+1\.5 Div\)/);
+  assert.equal(ctx.store.chase.list()[0].baselineDivine, 0.5);
 });

@@ -16,6 +16,7 @@ export interface AlertSignal {
   readonly item: MarketItem;
   readonly change: PriceChange;
   readonly activity: Activity | null;
+  readonly referenceActivity?: Activity | null;
   readonly direction: -1 | 1;
   readonly priority: number;
   readonly minPercent: number;
@@ -45,7 +46,9 @@ function makeSignal(
   if (!change || change.absolute === 0) return null;
   return {
     key: observation.item.key, group: observation.item.group!, item: observation.item,
-    change, activity: observation.activity, direction: change.absolute > 0 ? 1 : -1,
+    change, activity: observation.activity,
+    ...(observation.referenceActivity !== undefined ? { referenceActivity: observation.referenceActivity } : {}),
+    direction: change.absolute > 0 ? 1 : -1,
     priority, minPercent: settings.minPercent * percentMultiplier,
     minAbsolute: settings.minAbsolute, cooldownMs: settings.cooldownMs,
     observedAt: observation.current.at, type,

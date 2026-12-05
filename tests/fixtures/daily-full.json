@@ -1,82 +1,51 @@
 [
   {
-    "content": "**Currency Overview**\nSynthetic Test League · [Market data: poe.ninja](https://poe.ninja/poe2/economy) · all sources fresh · Warmup · early · league day 3\nobserved 30 Nov 2026, 08:59 EET · updated 30 Nov 2026, 09:00 EET",
+    "content": "### Currency Overview\n-# Synthetic Test League · [Market data: poe.ninja](https://poe.ninja/poe2/economy) · all sources fresh · Warmup · early · league day 3\n-# observed 30 Nov, 08:59 EET · updated 30 Nov, 09:00 EET",
     "embeds": [
       {
         "title": "Currency Exchange",
         "color": 13938487,
-        "fields": [
-          {
-            "name": "Divine Orb",
-            "value": "**12 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
-            "inline": true
-          },
-          {
-            "name": "Chaos Orb",
-            "value": "**13 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
-            "inline": true
-          },
-          {
-            "name": "Perfect Chaos Orb",
-            "value": "**14 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
-            "inline": true
-          },
-          {
-            "name": "Perfect Exalted Orb",
-            "value": "**15 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
-            "inline": true
-          },
-          {
-            "name": "Orb of Annulment",
-            "value": "**16 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex",
-            "inline": true
-          },
-          {
-            "name": "Mirror of Kalandra",
-            "value": "**17 Div**\n24h 🟢 +2 Div\n7d 🟢 +1 Div",
-            "inline": true
-          }
-        ]
+        "description": "```ansi\n\u001b[2;37mCurrency        Price  24h       7d\u001b[0m\nDivine Orb     \u001b[1;37m 12 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nChaos Orb      \u001b[1;37m 13 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nPerfect Chaos  \u001b[1;37m 14 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nPerfect Exalt  \u001b[1;37m 15 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nAnnulment      \u001b[1;37m 16 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nMirror         \u001b[1;37m17 Div\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\n```"
       },
       {
         "color": 6583435,
         "title": "Currency Movers",
-        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Fracturing Orb\n+28.7% |  1.8 Div | Perfect Jeweller's Orb — Variant II\n+24.1% | 12.75 Div | Greater Chaos Orb\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Vaal Orb — Variant II\n-28.7% |  1.8 Div | Perfect Regal Orb\n-24.1% | 12.75 Div | Greater Exalted Orb — Variant II\n```"
+        "description": "**▲ Gainers · 24h**\n```ansi\n\u001b[1;32m+33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Fracturing Orb\n\u001b[1;32m+28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Perfect Jeweller's Orb — Variant II\n\u001b[1;32m+24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Greater Chaos Orb\n```\n**▼ Losers · 24h**\n```ansi\n\u001b[1;31m-33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Vaal Orb — Variant II\n\u001b[1;31m-28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Perfect Regal Orb\n\u001b[1;31m-24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Greater Exalted Orb — Variant II\n```"
       }
     ]
   },
   {
-    "content": "**Crafting & Upgrades**\nSynthetic Test League · [Market data: poe.ninja](https://poe.ninja/poe2/economy) · all sources fresh · Warmup · early · league day 3\nobserved 30 Nov 2026, 08:59 EET · updated 30 Nov 2026, 09:00 EET",
+    "content": "### Crafting & Upgrades\n-# Synthetic Test League · [Market data: poe.ninja](https://poe.ninja/poe2/economy) · all sources fresh · Warmup · early · league day 3\n-# observed 30 Nov, 08:59 EET · updated 30 Nov, 09:00 EET",
     "embeds": [
       {
         "color": 9133302,
         "title": "Socketables",
-        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Aldur's Legacy\n+28.7% |  1.8 Div | Ancient Rune of Detonation — Variant II\n+24.1% | 12.75 Div | Ancient Rune of Retaliation\n+19.5% |  4.1 Div | Ancient Rune of Splinters — Variant II\n+14.9% | 0.87 Div | Ancient Rune of the Titan\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Astrid's Creativity — Variant II\n-28.7% |  1.8 Div | Betrayal of Aldur\n-24.1% | 12.75 Div | Body Rune — Variant II\n-19.5% |  4.1 Div | Breath of Aldur\n-14.9% | 0.87 Div | Cadigan's Epiphany — Variant II\n```"
+        "description": "**▲ Gainers · 24h**\n```ansi\n\u001b[1;32m+33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Aldur's Legacy\n\u001b[1;32m+28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Ancient Rune of Detonation — Variant II\n\u001b[1;32m+24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Ancient Rune of Retaliation\n\u001b[1;32m+19.5%\u001b[0m  \u001b[1;37m  4.1 Div\u001b[0m  Ancient Rune of Splinters — Variant II\n\u001b[1;32m+14.9%\u001b[0m  \u001b[1;37m 0.87 Div\u001b[0m  Ancient Rune of the Titan\n```\n**▼ Losers · 24h**\n```ansi\n\u001b[1;31m-33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Astrid's Creativity — Variant II\n\u001b[1;31m-28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Betrayal of Aldur\n\u001b[1;31m-24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Body Rune — Variant II\n\u001b[1;31m-19.5%\u001b[0m  \u001b[1;37m  4.1 Div\u001b[0m  Breath of Aldur\n\u001b[1;31m-14.9%\u001b[0m  \u001b[1;37m 0.87 Div\u001b[0m  Cadigan's Epiphany — Variant II\n```"
       },
       {
         "color": 3900150,
         "title": "Crafting Currency",
-        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Essence of Delirium\n+28.7% |  1.8 Div | Essence of Electricity — Variant II\n+24.1% | 12.75 Div | Essence of the Breach\n+19.5% |  4.1 Div | Greater Essence of Alacrity — Variant II\n+14.9% | 0.87 Div | Greater Essence of Command\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Greater Essence of Enhancement — Variant II\n-28.7% |  1.8 Div | Greater Essence of Grounding\n-24.1% | 12.75 Div | Greater Essence of Insulation — Variant II\n-19.5% |  4.1 Div | Greater Essence of Opulence\n-14.9% | 0.87 Div | Greater Essence of Ruin — Variant II\n```"
+        "description": "**▲ Gainers · 24h**\n```ansi\n\u001b[1;32m+33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Essence of Delirium\n\u001b[1;32m+28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Essence of Electricity — Variant II\n\u001b[1;32m+24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Essence of the Breach\n\u001b[1;32m+19.5%\u001b[0m  \u001b[1;37m  4.1 Div\u001b[0m  Greater Essence of Alacrity — Variant II\n\u001b[1;32m+14.9%\u001b[0m  \u001b[1;37m 0.87 Div\u001b[0m  Greater Essence of Command\n```\n**▼ Losers · 24h**\n```ansi\n\u001b[1;31m-33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Greater Essence of Enhancement — Variant II\n\u001b[1;31m-28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Greater Essence of Grounding\n\u001b[1;31m-24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Greater Essence of Insulation — Variant II\n\u001b[1;31m-19.5%\u001b[0m  \u001b[1;37m  4.1 Div\u001b[0m  Greater Essence of Opulence\n\u001b[1;31m-14.9%\u001b[0m  \u001b[1;37m 0.87 Div\u001b[0m  Greater Essence of Ruin — Variant II\n```"
       },
       {
         "color": 1357990,
         "title": "Lineage Supports",
-        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Ahn's Citadel\n+28.7% |  1.8 Div | Ailith's Chimes — Variant II\n+24.1% | 12.75 Div | Amanamu's Tithe\n+19.5% |  4.1 Div | Arbiter's Reach — Variant II\n+14.9% | 0.87 Div | Arjun's Medal\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Atalui's Bloodletting — Variant II\n-28.7% |  1.8 Div | Atziri's Allure\n-24.1% | 12.75 Div | Atziri's Impatience — Variant II\n-19.5% |  4.1 Div | Breachlord's Amalgam\n-14.9% | 0.87 Div | Breachlord's Rift — Variant II\n```"
+        "description": "**▲ Gainers · 24h**\n```ansi\n\u001b[1;32m+33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Ahn's Citadel\n\u001b[1;32m+28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Ailith's Chimes — Variant II\n\u001b[1;32m+24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Amanamu's Tithe\n\u001b[1;32m+19.5%\u001b[0m  \u001b[1;37m  4.1 Div\u001b[0m  Arbiter's Reach — Variant II\n\u001b[1;32m+14.9%\u001b[0m  \u001b[1;37m 0.87 Div\u001b[0m  Arjun's Medal\n```\n**▼ Losers · 24h**\n```ansi\n\u001b[1;31m-33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Atalui's Bloodletting — Variant II\n\u001b[1;31m-28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Atziri's Allure\n\u001b[1;31m-24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Atziri's Impatience — Variant II\n\u001b[1;31m-19.5%\u001b[0m  \u001b[1;37m  4.1 Div\u001b[0m  Breachlord's Amalgam\n\u001b[1;31m-14.9%\u001b[0m  \u001b[1;37m 0.87 Div\u001b[0m  Breachlord's Rift — Variant II\n```"
       }
     ]
   },
   {
-    "content": "**Equipment & Bossing**\nSynthetic Test League · [Market data: poe.ninja](https://poe.ninja/poe2/economy) · all sources fresh · Warmup · early · league day 3\nobserved 30 Nov 2026, 08:59 EET · updated 30 Nov 2026, 09:00 EET",
+    "content": "### Equipment & Bossing\n-# Synthetic Test League · [Market data: poe.ninja](https://poe.ninja/poe2/economy) · all sources fresh · Warmup · early · league day 3\n-# observed 30 Nov, 08:59 EET · updated 30 Nov, 09:00 EET",
     "embeds": [
       {
         "color": 15370805,
         "title": "Popular Uniques",
-        "description": "**🟢 Gainers · 24h**\n```text\n+33.3% |  2.4 Div | Temporalis\n+28.7% |  1.8 Div | Morior Invictus — Variant II\n+24.1% | 12.75 Div | Skin of the Loyal\n+19.5% |  4.1 Div | Death Articulated — Variant II\n+14.9% | 0.87 Div | Pragmatism\n```\n**🔴 Losers · 24h**\n```text\n-33.3% |  2.4 Div | Silks of Veneration — Variant II\n-28.7% |  1.8 Div | Solus Ipse\n-24.1% | 12.75 Div | Rathpith Globe — Variant II\n-19.5% |  4.1 Div | Tabula Rasa\n-14.9% | 0.87 Div | Sine Aequo — Variant II\n```"
+        "description": "**▲ Gainers · 24h**\n```ansi\n\u001b[1;32m+33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Temporalis\n\u001b[1;32m+28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Morior Invictus — Variant II\n\u001b[1;32m+24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Skin of the Loyal\n\u001b[1;32m+19.5%\u001b[0m  \u001b[1;37m  4.1 Div\u001b[0m  Death Articulated — Variant II\n\u001b[1;32m+14.9%\u001b[0m  \u001b[1;37m 0.87 Div\u001b[0m  Pragmatism\n```\n**▼ Losers · 24h**\n```ansi\n\u001b[1;31m-33.3%\u001b[0m  \u001b[1;37m  2.4 Div\u001b[0m  Silks of Veneration — Variant II\n\u001b[1;31m-28.7%\u001b[0m  \u001b[1;37m  1.8 Div\u001b[0m  Solus Ipse\n\u001b[1;31m-24.1%\u001b[0m  \u001b[1;37m12.75 Div\u001b[0m  Rathpith Globe — Variant II\n\u001b[1;31m-19.5%\u001b[0m  \u001b[1;37m  4.1 Div\u001b[0m  Tabula Rasa\n\u001b[1;31m-14.9%\u001b[0m  \u001b[1;37m 0.87 Div\u001b[0m  Sine Aequo — Variant II\n```"
       },
       {
+        "color": 12458077,
         "title": "Boss Fragments",
-        "description": "**1 · Ancient Crisis Fragment** · 5 Div · 24h 🟢 +33.3%\nTurnover 1000 Div\n\n**2 · Faded Crisis Fragment** · 4 Div · 24h 🟢 +28.7%\nTurnover 990 Div\n\n**3 · Weathered Crisis Fragment** · 3 Div · 24h 🟢 +24.1%\nTurnover 980 Div\n\n**4 · An Audience with the King** · 2 Div · 24h 🟢 +19.5%\nTurnover 970 Div\n\n**5 · Kulemak's Invitation** · 1 Div · 24h 🟢 +14.9%\nTurnover 960 Div",
-        "color": 12458077
+        "description": "```ansi\n\u001b[2;37m1.\u001b[0m \u001b[1;37m5 Div\u001b[0m  \u001b[1;32m+33.3%\u001b[0m  \u001b[2;37mVol 1,000 Div\u001b[0m  Ancient Crisis Fragment\n\u001b[2;37m2.\u001b[0m \u001b[1;37m4 Div\u001b[0m  \u001b[1;32m+28.7%\u001b[0m  \u001b[2;37mVol 990 Div  \u001b[0m  Faded Crisis Fragment\n\u001b[2;37m3.\u001b[0m \u001b[1;37m3 Div\u001b[0m  \u001b[1;32m+24.1%\u001b[0m  \u001b[2;37mVol 980 Div  \u001b[0m  Weathered Crisis Fragment\n\u001b[2;37m4.\u001b[0m \u001b[1;37m2 Div\u001b[0m  \u001b[1;32m+19.5%\u001b[0m  \u001b[2;37mVol 970 Div  \u001b[0m  An Audience with the King\n\u001b[2;37m5.\u001b[0m \u001b[1;37m1 Div\u001b[0m  \u001b[1;32m+14.9%\u001b[0m  \u001b[2;37mVol 960 Div  \u001b[0m  Kulemak's Invitation\n```"
       }
     ]
   }

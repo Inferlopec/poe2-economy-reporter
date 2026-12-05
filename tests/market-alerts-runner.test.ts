@@ -8,12 +8,13 @@ import { AlertRunner } from "../dist/alerts/runner.js";
 import { alertsChannel } from "../dist/fluxer/config.js";
 import { OwnedMessages } from "../dist/fluxer/delivery.js";
 import { FluxerRest } from "../dist/fluxer/rest.js";
+import { stripAnsi } from "../dist/market-analytics/display.js";
 import { MarketAnalytics } from "../dist/market-analytics/service.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { marketHour } from "../dist/market-data/model.js";
 import { MarketStore } from "../dist/market-data/store.js";
 import { HOUR } from "../dist/shared.js";
-import { removeAlertTables } from "./fixtures/market-schema.mjs";
+import { removeAlertTables, restoreLegacyChaseEntries } from "./fixtures/market-schema.mjs";
 
 const target = {instance: "https://fluxer.example/api", guild: "100", channel: "101"};
 const bot = "102";
@@ -141,7 +142,7 @@ test("Warmup skip still requires history and confirmation, with durable hourly a
   }
   const current = at => {
     save(store, league, currency, at, [["divine", 150, null]]);
-    save(store, league, runes, at, [["Tracked Rune", 4], ["Falling Rune", 2], ["Low Turnover", 10, 1]]);
+    save(store, league, runes, at, [["Tracked Rune", 4, 600], ["Falling Rune", 2, 400], ["Low Turnover", 10, 1]]);
   };
   let runner = runnerFor();
   clock = now - 3 * HOUR;
@@ -159,21 +160,23 @@ test("Warmup skip still requires history and confirmation, with durable hourly a
   current(clock);
   await runner.evaluate(marketHour(clock), signal);
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].embeds[0].title, "Divine Orb");
+  assert.equal(calls[0].embeds[0].title, "▲ Divine Orb");
   const itemAlerts = new Map(calls[1].embeds.map(embed => [embed.title, embed]));
-  assert.deepEqual([...itemAlerts.keys()].sort(), ["Falling Rune", "Tracked Rune"]);
-  const rise = itemAlerts.get("Tracked Rune");
-  const fall = itemAlerts.get("Falling Rune");
+  assert.deepEqual([...itemAlerts.keys()].sort(), ["▲ Tracked Rune", "▼ Falling Rune"]);
+  const rise = itemAlerts.get("▲ Tracked Rune");
+  const fall = itemAlerts.get("▼ Falling Rune");
   assert.equal(rise.color, 0x22c55e);
   assert.equal(fall.color, 0xef4444);
-  const fields = new Map(rise.fields.map(field => [field.name, field.value]));
-  assert.equal(fields.get("Previous"), "2 Div");
-  assert.equal(fields.get("Current"), "4 Div");
-  assert.equal(fields.get("6h change"), "↑ +100% · +2 Div");
-  assert.match(fields.get("Activity"), /500 Div/);
-  assert.match(fields.get("Confirmation"), /Two independent qualifying snapshots/);
-  assert.match(fields.get("Chase"), /\/channels\/100\/103\/104/);
-  assert.ok(!fall.fields.some(field => field.name === "Chase"));
+  const risePlain = stripAnsi(rise.description);
+  const fallPlain = stripAnsi(fall.description);
+  assert.match(risePlain, /### 2 → 4 Div/);
+  assert.match(risePlain, /Prev\s+2 Div/);
+  assert.match(risePlain, /6h\s+\+100%\s+\(\+2 Div\)/);
+  assert.match(risePlain, /Turnover\s+600 Div\s+\+20%/);
+  assert.match(fallPlain, /Turnover\s+400 Div\s+-20%/);
+  assert.match(risePlain, /Confirmed: 2× snapshots/);
+  assert.match(risePlain, /\/channels\/100\/103\/104/);
+  assert.doesNotMatch(fallPlain, /\/channels\/100\/103\/104/);
   assert.match(rise.description, /Market data: poe\.ninja/);
   assert.match(calls[1].embeds[0].footer.text, /Reporter delivery [a-f0-9]{32}$/);
   for (const call of calls) assert.deepEqual(call.allowed_mentions,
@@ -231,7 +234,7 @@ test("Riga midnight after the autumn DST transition resets quota without replayi
     save(store, league, runes, clock, [["First", 2], ["Suppressed", second], ["Next", next]]);
     await runner.evaluate(marketHour(clock), signal);
   }
-  assert.deepEqual(sent, [["First"], ["Next"]]);
+  assert.deepEqual(sent, [["▲ First"], ["▲ Next"]]);
   assert.ok(logs.some(log => log.status === "quota" && log.day === "2026-10-25"));
   assert.deepEqual(logs.filter(log => log.status === "sent").map(log => log.day), ["2026-10-25", "2026-10-26"]);
 });
@@ -263,13 +266,13 @@ test("Early Economy skips a Launch rise and sends one bounded message for a newl
     await runner.evaluate(marketHour(clock), signal);
     assert.equal(sent.length, offset === 6 ? 1 : 0);
   }
-  assert.deepEqual(sent[0].embeds.map(({title}) => title), names.slice(2).reverse());
+  assert.deepEqual(sent[0].embeds.map(({title}) => title), names.slice(2).reverse().map(name => `▲ ${name}`));
   assert.ok(logs.some(log => log.status === "message_limit" && log.count === 2));
   assert.deepEqual(logs.filter(log => log.status === "evaluated").map(log => [log.phase, log.qualifying, log.confirmed]),
     [["launch", 0, 0], ["early", 0, 0], ["early", 0, 0], ["early", 12, 0], ["early", 12, 12]]);
 });
 
-test("schema v4 keeps selected league, Chase and delivery ownership when upgraded to v9", async () => {
+test("schema v4 keeps selected league, Chase and delivery ownership when upgraded to v10", async () => {
   const dir = await mkdtemp(join(tmpdir(), "reporter-alert-schema-"));
   const path = join(dir, "market.sqlite");
   const now = Date.UTC(2026, 11, 1);
@@ -277,12 +280,13 @@ test("schema v4 keeps selected league, Chase and delivery ownership when upgrade
     let store = new MarketStore(path);
     const league = discover(store, "Trade", now);
     const tracked = store.chase.add({generation: league.generation, itemKey: "Rune", addedAt: now,
-      quote: "divine", baseline: 1}, 10);
+      baselineAt: now, baselineDivine: 1, baselineExalted: null}, 10);
     store.delivery.reserve(target.instance, bot, {key: "chase/card/old", guild: target.guild, channel: target.channel,
       digest: "digest", nonce: "marker", requestedAt: now, eligibleUntil: now + HOUR});
     store.close();
     const previous = new DatabaseSync(path);
     removeAlertTables(previous);
+    restoreLegacyChaseEntries(previous);
     previous.exec("DROP TABLE IF EXISTS alert_outcomes; DROP TABLE provider_requests; DROP TABLE provider_state; PRAGMA user_version = 4");
     previous.close();
 
@@ -291,9 +295,10 @@ test("schema v4 keeps selected league, Chase and delivery ownership when upgrade
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 9);
+      assert.equal(store.status().schemaVersion, 10);
       assert.deepEqual(store.currentLeague(), league);
-      assert.deepEqual(store.chase.list().map(entry => ({...entry})), [tracked.entry]);
+      assert.deepEqual(store.chase.list().map(entry => ({...entry})),
+        [{...tracked.entry, baselineAt: null, baselineDivine: null}]);
       assert.equal(store.delivery.get(target.instance, bot, "chase/card/old")?.state, "pending");
       assert.ok(store.status().alerts);
     } finally { store.close(); }

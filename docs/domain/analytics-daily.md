@@ -11,13 +11,13 @@ Core Currency (fixed order, never activity-gated, native quote units):
 | Item | Canonical quote | Display rule |
 | --- | --- | --- |
 | `Divine Orb` | `Exalted Orb` | `Ex` |
-| `Chaos Orb` | `Exalted Orb` | `<Ex> Ex (<Div> Div)` when observation-time Divine value `≥ 1 Div` |
-| `Perfect Chaos Orb` | `Exalted Orb` | `<Ex> Ex (<Div> Div)` when observation-time Divine value `≥ 1 Div` |
-| `Perfect Exalted Orb` | `Exalted Orb` | `<Ex> Ex (<Div> Div)` when observation-time Divine value `≥ 1 Div` |
-| `Orb of Annulment` | `Exalted Orb` | `<Ex> Ex (<Div> Div)` when observation-time Divine value `≥ 1 Div` |
+| `Chaos Orb` | `Exalted Orb` | Auto-switches to `Div` when observation-time Divine value `≥ 1 Div` (otherwise `Ex`) |
+| `Perfect Chaos Orb` | `Exalted Orb` | Auto-switches to `Div` when observation-time Divine value `≥ 1 Div` (otherwise `Ex`) |
+| `Perfect Exalted Orb` | `Exalted Orb` | Auto-switches to `Div` when observation-time Divine value `≥ 1 Div` (otherwise `Ex`) |
+| `Orb of Annulment` | `Exalted Orb` | Auto-switches to `Div` when observation-time Divine value `≥ 1 Div` (otherwise `Ex`) |
 | `Mirror of Kalandra` | `Divine Orb` | `Div` |
 
-Exalted remains canonical for Core Currency % changes, history, charts, Chase baselines, and alerts (never compute Divine/Divine change).
+Alerts and calibration use the canonical quotes in the table. Daily `Currency Exchange`, `!poe rates`, `!poe price`, `!poe history`, `!poe top`, and Chase use the valid displayed observation to choose a quote. Divine Orb uses Ex. Exalted Orb and Mirror of Kalandra use Div. Other items use Div at `≥ 1 Div`, Ex below the threshold when available, or their single available quote. Displayed deltas, chart points, and Daily exchange coverage use the selected quote with each snapshot's own rates. Price rankings still use Divine price for ordering.
 
 ## Prices, Freshness & Reference Matching
 
@@ -54,7 +54,7 @@ All applicable filters are AND conditions with 1-epsilon decimal tolerance. Mini
   1. `Currency Overview`: Currency Exchange + Currency Movers (max 12)
   2. `Crafting & Upgrades`: Socketables + Crafting Currency + Lineage Supports (max 30)
   3. `Equipment & Bossing`: Popular Uniques + Boss Fragments (max 15)
-- Rows: `% change | price | item`, separate gainers/losers, inline fields for exchange rates, Warmup badge during Warmup; no Chase/alert recaps.
+- Rows: ANSI-colored tables/blocks (`Currency Exchange` 4-column `Currency / Price / 24h / 7d` with `+xx%(+yy)` deltas; Movers `% change  price  item` with separate `▲ Gainers` / `▼ Losers` and full item names; `Boss Fragments` ranked ANSI rows with `Vol`), `###` theme headings with `-#` metadata subtext, Warmup badge during Warmup; no Chase/alert recaps.
 - **Outages:** publish fresh blocks + unavailable notices; all sources down → failure notice; healthy empty category → `No significant market movements`. Recovery never triggers a second Daily.
 - **Colors:** Exchange `#D4AF37`, Movers `#64748B`, Socketables `#8B5CF6`, Crafting `#3B82F6`, Lineage `#14B8A6`, Uniques `#EA8A35`, Boss Fragments `#BE185D`.
 - **Statuses:** Insufficient history → `N/A` (shorter chart if ≥2 points); Stale (>2h) → `Stale data` + last known; Low activity → numeric value + `Low liquidity` / low-listing warning (never Low/Med/High grades); No credible evidence → `Insufficient market data` / `N/A`; Omitted → `Unavailable` + last known; Outage → last known + source/staleness warning.

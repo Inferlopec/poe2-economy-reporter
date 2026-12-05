@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { StatementSync } from "node:sqlite";
 import { alertOutcomesSchema, alertSchema, AlertStore } from "../alerts/store.js";
-import { chaseSchema, ChaseStore } from "../chase/store.js";
+import { chaseBaselineMigration, chaseSchema, ChaseStore } from "../chase/store.js";
 import { dailySchema, DailyStore } from "../daily/store.js";
 import { commandCleanupSchema, CommandCleanupStore } from "../fluxer/command-cleanup.js";
 import { deliverySchema, DeliveryJournal } from "../fluxer/journal.js";
@@ -18,7 +18,7 @@ import { toQuote } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
-const schemaVersion = 9;
+const schemaVersion = 10;
 const busyTimeoutMs = 5_000;
 const schema = `
   CREATE TABLE current_league (
@@ -254,6 +254,7 @@ export class MarketStore implements ProviderRequestJournal {
           if (installed < 7) this.db.exec(providerSchema);
           if (installed < 8) this.db.exec(alertOutcomesSchema);
           if (installed < 9) this.db.exec(collectionCycleSchema);
+          if (installed >= 4) this.db.exec(chaseBaselineMigration);
           this.db.exec(`PRAGMA user_version = ${schemaVersion}`);
         });
       }

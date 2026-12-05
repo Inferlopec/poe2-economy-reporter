@@ -160,7 +160,7 @@ test("calibration-report returns valid JSON when no league is selected", () => {
     const report = buildCalibrationReport(store, marketConfig(), Date.UTC(2026, 11, 2, 12));
     assert.equal(report.reportSchemaVersion, 1);
     assert.equal(report.league, null);
-    assert.equal(report.storage.schemaVersion, 9);
+    assert.equal(report.storage.schemaVersion, 10);
   } finally {
     store.close();
   }
@@ -197,7 +197,7 @@ test("v7 and v8 databases open read-only and upgrade without inventing collectio
 
       store = new MarketStore(path);
       try {
-        assert.equal(store.status(now).schemaVersion, 9);
+        assert.equal(store.status(now).schemaVersion, 10);
         const report = buildCalibrationReport(store, marketConfig(), now);
         assert.equal(report.actualAlertOutcomes?.available, true);
         assert.equal(report.alertSimulation?.cycleTrackingFromHour, null);

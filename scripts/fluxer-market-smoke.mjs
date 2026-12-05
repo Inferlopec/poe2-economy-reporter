@@ -66,8 +66,8 @@ async function smoke() {
     assert.equal(actual.type, "rich");
     assert.equal(actual.title, expected.title);
     assert.equal(actual.description, expected.description);
-    assert.deepEqual(actual.fields.map(({name, value, inline}) => ({name, value, inline: Boolean(inline)})),
-      expected.fields.map(({name, value, inline}) => ({name, value, inline: Boolean(inline)})));
+    assert.deepEqual((actual.fields ?? []).map(({name, value, inline}) => ({name, value, inline: Boolean(inline)})),
+      (expected.fields ?? []).map(({name, value, inline}) => ({name, value, inline: Boolean(inline)})));
     const imageURL = new URL(object(actual.image).url);
     const [imageChannel, imageId, filename] = imageURL.pathname.split("/").slice(-3);
     assert.ok(imageURL.protocol === "https:" && !imageURL.username && !imageURL.password &&

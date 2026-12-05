@@ -9,6 +9,7 @@ import { FluxerError, fluxerFailure } from "../fluxer/rest.js";
 import type { RemoteMessage } from "../fluxer/rest.js";
 import type { ItemAnalysis, MarketAnalytics } from "../market-analytics/service.js";
 import { marketHour } from "../market-data/model.js";
+import type { PriceQuote } from "../market-data/quotes.js";
 import type { MarketStore } from "../market-data/store.js";
 import { label } from "../market-commands/item-card.js";
 import type { CardOptions } from "../market-commands/item-card.js";
@@ -31,6 +32,7 @@ interface ProjectionContent {
   generation: number | null;
   signature: string;
   render: (remote?: RemoteMessage) => Message;
+  chart?: { quote: PriceQuote; canonicalQuote: PriceQuote; fresh: boolean };
 }
 
 const retryIntervalMs = 60_000;
@@ -56,6 +58,10 @@ function thaw(payload: string): { signature: string; message: Message; chartEdit
 
 function historyCoverage(remote: RemoteMessage): string | undefined {
   const embed = object(remote.embeds[0]);
+  if (typeof embed.description === "string") {
+    const match = /^-# 7d history: (.+?) · \[Market data:/m.exec(embed.description);
+    if (match?.[1]?.trim() && match[1].length <= messageLimits.fieldValue) return match[1].trim();
+  }
   const fields: unknown[] = Array.isArray(embed.fields) ? embed.fields : [];
   const history = fields.map(object).find(field => field.name === "History (7d)")?.value;
   return typeof history === "string" && history.trim() && history.length <= messageLimits.fieldValue ? history
@@ -63,8 +69,19 @@ function historyCoverage(remote: RemoteMessage): string | undefined {
 }
 
 function analysisSignature(item: ItemAnalysis) {
-  return [item.status, item.current?.observation.sampleId, item.lastKnown?.observation.sampleId,
-    itemLabel(item.item), item.change24h?.percent, (item.current ?? item.lastKnown)?.validatedAt];
+  return [item.displayStatus, item.displayQuote, item.current?.observation.sampleId, item.lastKnown?.observation.sampleId,
+    itemLabel(item.item), item.displayChange24h?.percent, (item.current ?? item.lastKnown)?.validatedAt];
+}
+
+function appliedChartQuote(signature: string | null, canonicalQuote: PriceQuote): PriceQuote {
+  const saved: unknown = signature === null ? null : JSON.parse(signature);
+  // RC3 cards charted the canonical quote. Earlier auto-quote cards stored the unit in the signature array.
+  const quote = Array.isArray(saved) ? saved[1] : object(saved).quote;
+  return quote === "divine" || quote === "exalted" ? quote : canonicalQuote;
+}
+
+function freshPrice(item: ItemAnalysis) {
+  return item.displayStatus === "fresh" ? item.current : null;
 }
 
 export class ChaseService {
@@ -104,10 +121,10 @@ export class ChaseService {
   add(key: string, generation: number, now: number): Message {
     const analysis = this.analytics.item(key, now);
     if (!analysis || analysis.league.generation !== generation) return this.changedLeague();
-    const { quote } = analysis;
+    const price = freshPrice(analysis);
     const result = this.store.chase.add({
-      generation, itemKey: key, addedAt: now, quote,
-      baseline: analysis.status === "fresh" ? analysis.current?.[quote] ?? null : null,
+      generation, itemKey: key, addedAt: now, baselineAt: now,
+      baselineDivine: price?.divine ?? null, baselineExalted: price?.exalted ?? null,
     }, this.options.maxItems);
     if (result.state === "changed") return this.changedLeague();
     if (result.state === "full")
@@ -190,6 +207,18 @@ export class ChaseService {
     }
   }
 
+  private rebasePending(now: number): void {
+    for (const entry of this.store.chase.list()) {
+      if (entry.baselineAt !== null) continue;
+      const item = this.analytics.item(entry.itemKey, now);
+      if (!item || item.league.generation !== entry.generation) continue;
+      const price = freshPrice(item);
+      if (price) this.store.chase.rebase(entry, {
+        baselineAt: price.validatedAt ?? price.at, baselineDivine: price.divine, baselineExalted: price.exalted,
+      });
+    }
+  }
+
   /** One reconciler handles the channel, including overlapping startup, hourly, and command refresh requests. */
   refresh(signal: AbortSignal): Promise<boolean> {
     this.pass ??= this.refreshOnce(signal).finally(() => { this.pass = undefined; });
@@ -208,6 +237,7 @@ export class ChaseService {
       }
     };
 
+    await attempt("baseline", async () => { this.rebasePending(this.clock()); return true; });
     await attempt("identity", async () => {
       this.messages ??= await this.connect(signal);
       return true;
@@ -223,16 +253,19 @@ export class ChaseService {
     for (const entry of this.store.chase.list()) {
       const item = this.analytics.item(entry.itemKey, now);
       if (!item || item.league.generation !== entry.generation) continue;
-      const content = {
+      const fresh = item.displayStatus === "fresh";
+      const content: ProjectionContent = {
         slot: entry.id,
         generation: entry.generation,
-        signature: JSON.stringify(analysisSignature(item)),
+        signature: JSON.stringify({quote: item.displayQuote, analysis: analysisSignature(item),
+          baselineAt: entry.baselineAt}),
+        chart: {quote: item.displayQuote, canonicalQuote: item.quote, fresh},
         render: (remote?: RemoteMessage) => {
-          // A deleted stale card can rebuild coverage through its last usable evidence.
+          // A stale card without a retained chart can rebuild through its last usable evidence.
           const historyAt = item.lastKnown?.validatedAt ?? item.lastKnown?.observation.fetchedAt;
-          const history = item.status !== "fresh" && historyAt !== undefined && !remote
-            ? this.analytics.history(entry.itemKey, "7d", historyAt) : item.range7d;
-          const coverage = remote && item.status !== "fresh" ? historyCoverage(remote) ?? "N/A" : undefined;
+          const history = !fresh && historyAt !== undefined
+            ? this.analytics.history(entry.itemKey, "7d", historyAt, item.displayQuote) : item.displayRange7d;
+          const coverage = remote ? historyCoverage(remote) ?? "N/A" : undefined;
           const message = buildChaseCard(entry, item, history, now, this.options, coverage);
           delete message.embeds?.[0]?.image;
           return message;
@@ -268,7 +301,7 @@ export class ChaseService {
   private async project(
     content: ProjectionContent, owned: OwnedMessages, destination: ChaseDestination, signal: AbortSignal,
   ): Promise<boolean> {
-    const { slot, generation, signature, render } = content;
+    const { slot, generation, signature, render, chart } = content;
     const sameLeague = () => (this.store.currentLeague()?.generation ?? null) === generation;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!sameLeague()) return false;
@@ -326,21 +359,24 @@ export class ChaseService {
       }
 
       if (applied !== signature && remote) {
-        const inlineChart = slot !== chaseIndexSlot && typeof object(object(remote.embeds[0]).image).url === "string";
-        const message = render(remote);
+        const inlineChart = chart && typeof object(object(remote.embeds[0]).image).url === "string";
+        const previous = chart ? remote.attachments[0]?.id ?? null : null;
+        if (chart && remote.attachments.length > 1)
+          throw new FluxerError(null, "unexpected_chase_attachments");
+        const retainChart = chart && !chart.fresh && (previous !== null || inlineChart) &&
+          appliedChartQuote(applied, chart.canonicalQuote) === chart.quote;
+        const message = render(retainChart ? remote : undefined);
         const file = message.files?.[0];
-        if (slot !== chaseIndexSlot && file) {
+        if (chart && !retainChart && (file || previous || inlineChart)) {
           if (inlineChart)
             throw new FluxerError(null, "chase_inline_chart_migration_required");
-          if (remote.attachments.length > 1)
-            throw new FluxerError(null, "unexpected_chase_attachments");
-          const chartEdit: ChartEdit = { previous: remote.attachments[0]?.id ?? null, phase: "patch" };
-          const update = { ...message, files: [{ ...file, filename: `chase-${randomUUID()}.png` }] };
+          const chartEdit: ChartEdit = { previous, phase: "patch" };
+          const update = file ? { ...message, files: [{ ...file, filename: `chase-${randomUUID()}.png` }] } : message;
           this.store.chase.setPayload(key, freeze(signature, update, chartEdit));
           remote = await this.applyChartEdit(owned, key, remote, {signature, message: update}, chartEdit, signal, eligible);
         } else {
-          remote = await owned.edit(key, message, signal, inlineChart ? remote : undefined, eligible,
-            slot === chaseIndexSlot ? undefined : remote.attachments[0]?.id);
+          remote = await owned.edit(key, message, signal, retainChart && inlineChart ? remote : undefined, eligible,
+            retainChart ? previous ?? undefined : undefined);
         }
         if (!eligible()) return sameLeague();
         this.store.chase.setApplied(key, signature);
@@ -367,27 +403,29 @@ export class ChaseService {
       if (presence.state !== "present") throw new FluxerError(null, "chase_chart_unavailable");
       return presence.message;
     };
+    const hasPrevious = (message: RemoteMessage) => message.attachments.some(file => file.id === intent.previous);
     let current = findNew(remote);
     if (intent.phase === "patch") {
-      if (intent.previous && !remote.attachments.some(file => file.id === intent.previous))
+      if (filename && intent.previous && !hasPrevious(remote))
         throw new FluxerError(null, "chase_previous_attachment_missing");
       if (!current) {
-        await owned.edit(key, frozen.message, signal, undefined, eligible, intent.previous ?? undefined);
+        await owned.edit(key, frozen.message, signal, undefined, eligible,
+          hasPrevious(remote) ? intent.previous ?? undefined : undefined);
         remote = await read();
         current = findNew(remote);
       }
-      if (!current || (intent.previous && !remote.attachments.some(file => file.id === intent.previous)))
+      if (filename && (!current || (intent.previous && !hasPrevious(remote))))
         throw new FluxerError(null, "chase_chart_replacement_unconfirmed");
       if (intent.previous) {
         this.store.chase.setPayload(key, freeze(frozen.signature, frozen.message, {...intent, phase: "delete"}));
       }
     }
-    if (!current) throw new FluxerError(null, "chase_chart_replacement_unconfirmed");
-    if (intent.previous && remote.attachments.some(file => file.id === intent.previous)) {
+    if (filename && !current) throw new FluxerError(null, "chase_chart_replacement_unconfirmed");
+    if (intent.previous && hasPrevious(remote)) {
       await owned.deleteAttachment(key, remote, intent.previous, signal, eligible);
       remote = await read();
     }
-    if (remote.attachments.length !== 1 || findNew(remote)?.id !== current.id)
+    if (remote.attachments.length !== (filename ? 1 : 0) || findNew(remote)?.id !== current?.id)
       throw new FluxerError(null, "chase_chart_cleanup_unconfirmed");
     return remote;
   }

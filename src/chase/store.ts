@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { PriceQuote } from "../market-data/quotes.js";
 
 export const chaseIndexSlot = "index";
 
@@ -9,9 +8,12 @@ export interface ChaseEntry {
   generation: number;
   itemKey: string;
   addedAt: number;
-  baseline: number | null;
-  quote: PriceQuote;
+  baselineAt: number | null;
+  baselineDivine: number | null;
+  baselineExalted: number | null;
 }
+
+type ChaseBaseline = Pick<ChaseEntry, "baselineDivine" | "baselineExalted"> & { baselineAt: number };
 
 export interface ChaseDestination {
   instance: string;
@@ -32,16 +34,30 @@ export type AddChaseResult =
   | { state: "full" }
   | { state: "changed" };
 
-export const chaseSchema = `
+const chaseEntriesSchema = `
   CREATE TABLE chase_entries (
     id TEXT PRIMARY KEY,
     generation INTEGER NOT NULL,
     itemKey TEXT NOT NULL,
     addedAt INTEGER NOT NULL,
-    baseline REAL CHECK (baseline > 0),
-    quote TEXT NOT NULL CHECK (quote IN ('divine', 'exalted')),
+    baselineAt INTEGER,
+    baselineDivine REAL CHECK (baselineDivine > 0),
+    baselineExalted REAL CHECK (baselineExalted > 0),
+    CHECK (baselineAt IS NOT NULL OR (baselineDivine IS NULL AND baselineExalted IS NULL)),
     UNIQUE (generation, itemKey)
   ) STRICT;
+`;
+
+export const chaseBaselineMigration = `
+  ALTER TABLE chase_entries RENAME TO previous_chase_entries;
+  ${chaseEntriesSchema}
+  INSERT INTO chase_entries (id, generation, itemKey, addedAt)
+    SELECT id, generation, itemKey, addedAt FROM previous_chase_entries;
+  DROP TABLE previous_chase_entries;
+`;
+
+export const chaseSchema = `
+  ${chaseEntriesSchema}
 
   CREATE TABLE chase_projections (
     key TEXT PRIMARY KEY,
@@ -96,10 +112,18 @@ export class ChaseStore {
         .get(input.generation) as { count: number };
       if (count.count >= limit) return { state: "full" };
       const entry: ChaseEntry = { ...input, id: randomUUID() };
-      this.db.prepare("INSERT INTO chase_entries VALUES (?, ?, ?, ?, ?, ?)")
-        .run(entry.id, entry.generation, entry.itemKey, entry.addedAt, entry.baseline, entry.quote);
+      this.db.prepare("INSERT INTO chase_entries VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(entry.id, entry.generation, entry.itemKey, entry.addedAt, entry.baselineAt,
+          entry.baselineDivine, entry.baselineExalted);
       return { state: "added", entry };
     });
+  }
+
+  rebase(entry: ChaseEntry, baseline: ChaseBaseline): void {
+    this.db.prepare(`
+      UPDATE chase_entries SET baselineAt = ?, baselineDivine = ?, baselineExalted = ?
+      WHERE id = ? AND generation = ? AND baselineAt IS NULL
+    `).run(baseline.baselineAt, baseline.baselineDivine, baseline.baselineExalted, entry.id, entry.generation);
   }
 
   list(): ChaseEntry[] {

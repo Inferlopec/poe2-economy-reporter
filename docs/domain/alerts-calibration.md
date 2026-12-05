@@ -43,7 +43,7 @@ Driven by persisted `current_league.selectedAt` using elapsed 24-hour periods (D
   - Confirmed send charges original local day and starts cooldowns at **reported delivery time**.
   - Definite refusal releases slot and signals (REST may retry definite rate-limit refusal within window).
   - Ambiguous `unknown` keeps original local-day quota slot and holds cooldowns from **attempt time** until journal reconciliation resolves it.
-- **Formatting:** rise `#22C55E`, fall `#EF4444`, info `#64748B`. Include journal-verified Chase card link if resolved within 2s budget (never suppress an alert if card link is unavailable).
+- **Formatting:** rise `#22C55E`, fall `#EF4444`, info `#64748B`. Compact C1+C2 card: `▲`/`▼` title, `-#` context subtitle, `### prev → current` hero line, ANSI metric block (`Prev`, colored `6h` `%` + absolute delta, `Turnover`/`Listings` with 6h `%` activity change when reference activity is valid and positive), `-#` confirmation/reference/Chase/source footer line, and native `embed.timestamp`. Include journal-verified Chase card link if resolved within 2s budget (never suppress an alert if card link is unavailable).
 - **Calibration ledger:** `alert_outcomes` (`sent`, `cooldown`, `quota`, `message_limit`, `expired`, `unknown`, `send_failed`, `unavailable`) and attempted alert reservations/receipts persist across the current league past message TTL (cleared on rollover).
 
 ## Offline Replay & `calibration-report` Invariants

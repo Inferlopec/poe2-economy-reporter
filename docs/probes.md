@@ -10,8 +10,8 @@ Build first (`npm run build`). For live runs, supply `FLUXER_API_URL`, `FLUXER_G
 | --- | --- | --- |
 | `scripts/fluxer-smoke.mjs` | Gateway, REST, embed budget, pin, nonce, `!poe help`. `--check` validates configuration offline. `--rest-only` skips the Gateway session and command probe. In the default run, send `!poe help` from a human account when `awaiting_help` appears. | Match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_MARKET_CHANNEL_ID`. |
 | `scripts/fluxer-daily-smoke.mjs` | Synthetic 57-row Daily report across three messages (`--keep`). | Match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_MARKET_CHANNEL_ID`. |
-| `scripts/fluxer-market-smoke.mjs` | Synthetic Market history card and 800×300 PNG (`--keep` or `--render-only`). | For live runs, match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_MARKET_CHANNEL_ID`. `--render-only` requires no Fluxer configuration and prints the local PNG path. |
-| `scripts/fluxer-chase-smoke.mjs` | Pinned Chase index, card, PNG replacement, and outage status (`--keep`). | Match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_CHASE_CHANNEL_ID`. |
+| `scripts/fluxer-market-smoke.mjs` | Synthetic Market history card and 800×240 PNG (`--keep` or `--render-only`). | For live runs, match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_MARKET_CHANNEL_ID`. `--render-only` requires no Fluxer configuration and prints the local PNG path. |
+| `scripts/fluxer-chase-smoke.mjs` | Pinned Chase index, card, PNG replacement and quote-switch removal, and outage status (`--keep`). | Match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_CHASE_CHANNEL_ID`. |
 
 Example invocation:
 

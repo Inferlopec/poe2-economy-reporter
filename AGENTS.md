@@ -1,6 +1,6 @@
 # Repository instructions
 
-PoE2 Economy Reporter targets one active Path of Exile 2 trade league, one Fluxer bot (REST + Gateway), one application container, and persistent SQLite storage (schema v9). Stack: Node.js 24 (`>=24 <25`), npm 11, TypeScript, Biome, bundled `node:sqlite`.
+PoE2 Economy Reporter targets one active Path of Exile 2 trade league, one Fluxer bot (REST + Gateway), one application container, and persistent SQLite storage (schema v10). Stack: Node.js 24 (`>=24 <25`), npm 11, TypeScript, Biome, bundled `node:sqlite`.
 
 Out of scope: Gryt support, webhooks, multi-league or archival analytics, target prices, personal notifications, curator roles, generic category trend alerts, custom roll/corruption valuation, non-English localization, web dashboard, Mechanic Activity alerts.
 

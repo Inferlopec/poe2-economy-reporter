@@ -1,11 +1,13 @@
 import { marketDataLink } from "../market-data/attribution.js";
 import type { ChaseService } from "../chase/service.js";
 import type { Message } from "../fluxer/message.js";
-import { formatCoreRate, formatTime } from "../market-analytics/display.js";
+import {
+  ANSI, ansiBlock, ansiSigned, formatAmount, formatPercent, formatShortTime, resolveDisplayQuote, stripAnsi,
+} from "../market-analytics/display.js";
 import type { HistoryPeriod, MarketAnalytics } from "../market-analytics/service.js";
 import type { CurrentLeague } from "../market-data/model.js";
 import { categoryHelp, marketCategory } from "./categories.js";
-import { amount, buildItemCard, changeLabel, label, quotedPrice, statusLabel } from "./item-card.js";
+import { buildItemCard, label, quotedPrice, statusLabel } from "./item-card.js";
 import type { CardOptions } from "./item-card.js";
 import { itemLabel, MarketSelections, MAX_QUERY_LENGTH, searchMarketItems } from "./search.js";
 
@@ -26,6 +28,24 @@ const topLimit = 10;
 const moverPageSize = 16;
 const isPeriod = (value: string): value is HistoryPeriod =>
   value === "24h" || value === "7d" || value === "30d" || value === "league";
+
+const shortCoreName: Record<string, string> = {
+  divine: "Divine Orb",
+  chaos: "Chaos Orb",
+  "perfect-chaos-orb": "Perfect Chaos",
+  "perfect-exalted-orb": "Perfect Exalt",
+  annul: "Annulment",
+  mirror: "Mirror",
+};
+
+function cleanAnsiName(value: string, limit: number): string {
+  const clean = stripAnsi(value)
+    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, " ")
+    .replace(/\p{Surrogate}/gu, "").replace(/@/g, "@\u200b").replace(/`/g, "'").replace(/\s+/gu, " ").trim();
+  if (!clean) return "Unknown item";
+  if (clean.length <= limit) return clean;
+  return `${clean.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+}
 
 export const marketCommandUsage = {
   help: "!poe help",
@@ -101,7 +121,7 @@ export class MarketCommands {
   }
 
   private context(league: CurrentLeague, now: number) {
-    return `${label(league.name, 100)} · Updated ${formatTime(now, this.options.timezone)}`;
+    return `${label(league.name, 100)} · Updated ${formatShortTime(now, this.options.timezone)}`;
   }
 
   private chaseCommand(args: string, request: Request): Message[] {
@@ -120,19 +140,50 @@ export class MarketCommands {
     const rates = this.analytics.coreRates(now);
     const league = this.analytics.league(now);
     if (!rates || !league) return noLeague();
+    const warnings: string[] = [];
+    const rows = rates.map((rate) => {
+      const name = shortCoreName[rate.id] ?? rate.name;
+      const fresh = rate.displayStatus === "fresh" && rate.displayRate !== null;
+      if (!fresh) {
+        const status = statusLabel[rate.status];
+        if (status) warnings.push(`${name}: ${status}`);
+        return { name, price: "N/A", fresh: false, d6: "N/A", v6: null as number | null,
+          d24: "N/A", v24: null as number | null, d7: "N/A", v7: null as number | null };
+      }
+      const price = formatAmount(rate.displayRate, rate.displayQuote);
+      const c6 = rate.displayChanges.change6h;
+      const c24 = rate.displayChanges.change24h;
+      const c7 = rate.displayChanges.change7d;
+      return {
+        name, price, fresh: true,
+        d6: c6 ? formatPercent(c6.percent, 1) : "N/A", v6: c6?.percent ?? null,
+        d24: c24 ? formatPercent(c24.percent, 1) : "N/A", v24: c24?.percent ?? null,
+        d7: c7 ? formatPercent(c7.percent, 1) : "N/A", v7: c7?.percent ?? null,
+      };
+    });
+    const colName = Math.max("Currency".length, ...rows.map(r => r.name.length));
+    const colPrice = Math.max("Price".length, ...rows.map(r => r.price.length));
+    const col6 = Math.max("6h".length, ...rows.map(r => r.d6.length));
+    const col24 = Math.max("24h".length, ...rows.map(r => r.d24.length));
+    const lines = [
+      `${ANSI.dim}${"Currency".padEnd(colName)}  ${"Price".padStart(colPrice)}  ${"6h".padEnd(col6)}  ${"24h".padEnd(col24)}  7d${ANSI.reset}`,
+      ...rows.map((r) => {
+        const priceCol = r.fresh
+          ? `${ANSI.white}${r.price.padStart(colPrice)}${ANSI.reset}`
+          : `${ANSI.dim}${r.price.padStart(colPrice)}${ANSI.reset}`;
+        return `${r.name.padEnd(colName)}  ${priceCol}  ${ansiSigned(r.d6, r.v6, col6)}  ${ansiSigned(r.d24, r.v24, col24)}  ${ansiSigned(r.d7, r.v7)}`;
+      }),
+    ];
     return [{ embeds: [{
       title: "Core Exchange Rates",
-      description: marketDataLink,
+      description: [
+        ansiBlock(lines),
+        ...(warnings.length ? [`> [!WARNING]\n> ${warnings.join(" · ")}`] : []),
+        `-# ${label(league.name, 100)} · ${marketDataLink}`,
+      ].join("\n"),
       color: this.options.colors.core_currency,
-      fields: rates.map(rate => ({
-        name: rate.name,
-        value: [`**${formatCoreRate(rate.id, rate.quote, rate.rate, rate.current?.divine)}**${rate.status === "fresh" ? "" : ` · 🟡 ${statusLabel[rate.status]}`}`,
-          `6h ${changeLabel(rate.change6h)} · 24h ${changeLabel(rate.change24h)} · 7d ${changeLabel(rate.change7d)}`,
-          rate.current && (rate.current.validatedAt === undefined ? formatTime(rate.current.at, this.options.timezone)
-            : `Confirmed unchanged ${formatTime(rate.current.validatedAt, this.options.timezone)}`)].filter(Boolean).join("\n"),
-        inline: true,
-      })),
-      footer: { text: this.context(league, now) },
+      footer: { text: `Updated ${formatShortTime(now, this.options.timezone)}` },
+      timestamp: new Date(now).toISOString(),
     }] }];
   }
 
@@ -165,9 +216,9 @@ export class MarketCommands {
         const analysis = this.analytics.item(item.key, now);
         const price = analysis ? quotedPrice(analysis, analysis.lastKnown) : "N/A";
         const status = analysis && statusLabel[analysis.status];
-        return `${index + 1}. ${label(itemLabel(item), 115)} · ${label(item.source, 60)} · ${price}` +
+        return `${index + 1}. **${label(itemLabel(item), 115)}** · ${label(item.source, 60)} · ${price}` +
           (status ? ` · ${status}` : "");
-      }).join("\n") + `\n\nUse \`!poe select <number>\` within five minutes.\n${marketDataLink}`,
+      }).join("\n") + `\n\n-# Use \`!poe select <number>\` within five minutes · ${marketDataLink}`,
       footer: { text: this.context(catalog.league, now) },
     }] }];
   }
@@ -187,7 +238,9 @@ export class MarketCommands {
     const analysis = this.analytics.item(key, now);
     if (!analysis) return notice("That item variant is no longer in the current league. Repeat your item query.");
     const { period } = operation;
-    const history = period === "7d" ? analysis.range7d : this.analytics.history(key, period, now);
+    const history = period === "7d"
+      ? analysis.displayRange7d
+      : this.analytics.history(key, period, now, analysis.displayQuote);
     return [buildItemCard(analysis, history, period, now, this.options)];
   }
 
@@ -199,14 +252,29 @@ export class MarketCommands {
     if (command === "top") {
       const result = this.analytics.top(matches, topLimit, now);
       if (!result) return noLeague();
-      const rows = result.entries.map(({ item, price }, i) =>
-        `${i + 1}. ${label(itemLabel(item), 100)} · **${amount(price, "divine")}**`,
-      ).join("\n") || "No fresh Div prices in this category.";
+      if (!result.entries.length) {
+        return [{ embeds: [{
+          title: `Top ${title} by price`,
+          color,
+          description: `No fresh Div prices in this category.\n\n-# ${label(result.league.name, 100)} · ${marketDataLink}`,
+          footer: { text: `Updated ${formatShortTime(now, this.options.timezone)}` },
+        }] }];
+      }
+      const formatted = result.entries.map(({ item, current }, index) => {
+        const displayQuote = resolveDisplayQuote(item.sourceId, item.group, "divine", current);
+        const shown = formatAmount(current[displayQuote], displayQuote);
+        return { rank: `${index + 1}.`, price: shown, name: cleanAnsiName(itemLabel(item), 100) };
+      });
+      const wRank = Math.max(...formatted.map(r => r.rank.length));
+      const wPrice = Math.max(...formatted.map(r => r.price.length));
+      const lines = formatted.map(r =>
+        `${ANSI.dim}${r.rank.padEnd(wRank)}${ANSI.reset} ${ANSI.white}${r.price.padStart(wPrice)}${ANSI.reset}  ${r.name}`);
       return [{ embeds: [{
         title: `Top ${title} by price`,
         color,
-        description: `${rows}\n\n${marketDataLink}`,
-        footer: { text: this.context(result.league, now) },
+        description: `${ansiBlock(lines)}\n-# ${label(result.league.name, 100)} · ${marketDataLink}`,
+        footer: { text: `Updated ${formatShortTime(now, this.options.timezone)}` },
+        timestamp: new Date(now).toISOString(),
       }] }];
     }
     if (!movementGroup) return notice("Daily has no Boss Fragment movement ranking. Use `!poe top boss` for prices.");
@@ -217,14 +285,32 @@ export class MarketCommands {
       const pages = Math.max(1, Math.ceil(rows.length / moverPageSize));
       for (let page = 0; page < pages; page++) {
         const start = page * moverPageSize;
-        const description = rows.slice(start, start + moverPageSize).map(({ item, change }, index) =>
-          `${start + index + 1}. ${label(itemLabel(item), 85)} · ${changeLabel(change)} · ${amount(change.current.price, "divine")}`,
-        ).join("\n") || "No eligible moves with fresh prices and 24h history.";
+        const slice = rows.slice(start, start + moverPageSize);
+        let body: string;
+        if (!slice.length) {
+          body = "No eligible moves with fresh prices and 24h history.";
+        } else {
+          const formatted = slice.map(({ item, change }, index) => ({
+            rank: `${start + index + 1}.`,
+            pct: formatPercent(change.percent, 1),
+            percent: change.percent,
+            price: formatAmount(change.current.price, "divine"),
+            name: cleanAnsiName(itemLabel(item), 85),
+          }));
+          const wRank = Math.max(...formatted.map(r => r.rank.length));
+          const wPct = Math.max(...formatted.map(r => r.pct.length));
+          const wPrice = Math.max(...formatted.map(r => r.price.length));
+          const lines = formatted.map(r =>
+            `${ANSI.dim}${r.rank.padEnd(wRank)}${ANSI.reset} ${ansiSigned(r.pct.padStart(wPct), r.percent)}  ` +
+            `${ANSI.white}${r.price.padStart(wPrice)}${ANSI.reset}  ${r.name}`);
+          body = ansiBlock(lines);
+        }
         messages.push({ embeds: [{
           title: `${title} · 24h ${direction}${pages > 1 ? ` (${page + 1}/${pages})` : ""}`,
           color,
-          description: `${description}\n\n${marketDataLink}`,
-          footer: { text: this.context(result.league, now) },
+          description: `${body}\n-# ${label(result.league.name, 100)} · ${marketDataLink}`,
+          footer: { text: `Updated ${formatShortTime(now, this.options.timezone)}` },
+          timestamp: new Date(now).toISOString(),
         }] });
       }
     }

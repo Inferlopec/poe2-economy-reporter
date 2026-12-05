@@ -1,12 +1,11 @@
 import { marketDataLink } from "../market-data/attribution.js";
 import { messageLimits } from "../fluxer/message.js";
 import type { Message, RichEmbed } from "../fluxer/message.js";
-import { display, formatCoreRate, formatTime } from "../market-analytics/display.js";
+import { formatShortTime } from "../market-analytics/display.js";
 import type { PriceHistory } from "../market-analytics/prices.js";
 import type { ItemAnalysis, PriceStatus } from "../market-analytics/service.js";
-import type { CurrentLeague } from "../market-data/model.js";
-import type { MarketItem } from "../market-data/model.js";
-import { amount, buildItemCard, changeLabel, label, statusLabel } from "../market-commands/item-card.js";
+import type { CurrentLeague, MarketItem } from "../market-data/model.js";
+import { buildItemCard, changeLabel, label, quotedPrice, statusLabel } from "../market-commands/item-card.js";
 import type { CardOptions } from "../market-commands/item-card.js";
 import { itemLabel } from "../market-commands/search.js";
 import type { ChaseEntry } from "./store.js";
@@ -17,29 +16,35 @@ const trackingStatus: Record<PriceStatus, string> = {
   missing_from_latest: "Unavailable",
 };
 
-function signed(value: number): string {
-  return `${value > 0 ? "+" : ""}${display(value)}`;
-}
-
 export function buildChaseCard(
   entry: ChaseEntry, item: ItemAnalysis, history: PriceHistory | null, now: number, options: CardOptions,
   retainedCoverage?: string,
 ): Message {
-  const message = buildItemCard(item, history, "7d", now, options, retainedCoverage, label(itemLabel(item.item), 115));
-  const embed = message.embeds![0]!;
-  const { baseline, quote } = entry;
+  const baselines = { divine: entry.baselineDivine, exalted: entry.baselineExalted };
+  const displayQuote = item.displayQuote;
+  const alternate = displayQuote === "divine" ? "exalted" : "divine";
+  const quote = baselines[displayQuote] === null && baselines[alternate] !== null ? alternate : displayQuote;
+  const baseline = baselines[quote];
   const current = item.lastKnown?.[quote] ?? null;
   const absolute = current === null || baseline === null ? null : current - baseline;
-  const percent = absolute === null || baseline === null ? null : absolute / baseline * 100;
-  const movement = absolute === null || percent === null || !Number.isFinite(percent)
-    ? "N/A"
-    : `${signed(absolute)} ${quote === "divine" ? "Div" : "Ex"} · ${signed(percent)}%`;
-  if (item.status === "fresh") embed.description = `${embed.description}\n**Tracking active**`;
-  embed.fields!.splice(6, 0,
-    { name: "Added", value: formatTime(entry.addedAt, options.timezone), inline: true },
-    { name: "Price when added", value: amount(entry.baseline, entry.quote), inline: true },
-    { name: "Since added", value: movement, inline: true });
-  return message;
+  const percent = absolute === null || baseline === null || baseline === 0 ? null : absolute / baseline * 100;
+  return buildItemCard(
+    item,
+    history,
+    "7d",
+    now,
+    options,
+    retainedCoverage,
+    label(itemLabel(item.item), 115),
+    {
+      baselineAt: entry.baselineAt,
+      baseline,
+      quote,
+      percent: percent !== null && Number.isFinite(percent) ? percent : null,
+      absolute: absolute !== null && Number.isFinite(absolute) ? absolute : null,
+      ...(item.displayStatus === "fresh" ? { activeLabel: "Tracking active" } : {}),
+    },
+  );
 }
 
 export interface ChaseIndexItem {
@@ -61,41 +66,46 @@ export function buildChaseIndex(
 ): Message {
   const title = `Chase Items · ${items.length}/${limit}`;
   const footer = {
-    text: `${league ? `${label(league.name, 100)} · ` : ""}Updated ${formatTime(now, timezone)}`,
+    text: `${league ? `${label(league.name, 100)} · ` : ""}Updated ${formatShortTime(now, timezone)}`,
   };
-  const head: RichEmbed = { title, footer, ...(indexLink ? {url: indexLink} : {}) };
+  const head: RichEmbed = { title, footer, timestamp: new Date(now).toISOString(), ...(indexLink ? {url: indexLink} : {}) };
   if (!items.length) return { embeds: [{ ...head, description: "The shared watchlist is empty. In the Market channel, use " +
     "`!poe chase add <name>` to track an item, `!poe chase remove <name>` to stop tracking it, " +
-    `or \`!poe chase list\` to view the list.\n\n${marketDataLink}` }] };
+    `or \`!poe chase list\` to view the list.\n\n-# ${marketDataLink}` }] };
 
   const rows = items.map(({ analysis: item, link }) => {
-    const state = item.status === "fresh" ? "" : ` · ${trackingStatus[item.status]}`;
-    const price = item.lastKnown?.[item.quote] ?? null;
-    const priceText = item.item.group === "core_currency"
-      ? formatCoreRate(item.item.sourceId, item.quote, price, item.lastKnown?.divine)
-      : price === null ? amount(item.lastKnown?.exalted, "exalted") : amount(price, item.quote);
+    const state = item.displayStatus === "fresh" ? "" : ` · ${trackingStatus[item.displayStatus]}`;
+    const priceText = quotedPrice(item, item.lastKnown);
     return {
       item: item.item,
       link,
-      tail: ` · ${priceText} · Δ24h ${changeLabel(item.change24h)}${state}` +
+      tail: ` · **${priceText}** · ${changeLabel(item.displayChange24h)}${state}` +
         (link ? "" : " · Card pending"),
     };
   });
+  const attributionLine = `-# ${league ? `${label(league.name, 100)} · ` : ""}${marketDataLink}`;
   // Reserve space for the ownership marker and split unusually long rows across embeds in the same index message.
-  const fixed = title.length + footer.text.length + marketDataLink.length + 100 +
+  const fixed = title.length + footer.text.length + attributionLine.length + 120 +
     rows.reduce((total, row) => total + row.tail.length + (row.link?.length ?? 0) + 10, 0);
   const nameLimit = Math.max(12, Math.min(115, Math.floor((messageLimits.embedTextTotal - fixed) / (rows.length * 2))));
   const descriptions: string[] = [];
-  let page = `${marketDataLink}\n`;
+  let page = "";
   for (const { item, link, tail } of rows) {
-    const title = indexLabel(item, nameLimit);
-    const row = `${link ? `[${title}](${link})` : `**${title}**`}${tail}`;
-    if (page.length + row.length + 1 > messageLimits.description) {
+    const itemTitle = indexLabel(item, nameLimit);
+    const row = `${link ? `[${itemTitle}](${link})` : `**${itemTitle}**`}${tail}`;
+    const extra = descriptions.length === 0 ? attributionLine.length + 2 : 0;
+    if (page && page.length + row.length + 1 + extra > messageLimits.description) {
       descriptions.push(page);
       page = "";
     }
     page += `${page ? "\n" : ""}${row}`;
   }
-  descriptions.push(page);
+  if (page) descriptions.push(page);
+  const lastIndex = descriptions.length - 1;
+  if (lastIndex >= 0 && descriptions[lastIndex]!.length + attributionLine.length + 2 <= messageLimits.description) {
+    descriptions[lastIndex] = `${descriptions[lastIndex]}\n\n${attributionLine}`;
+  } else {
+    descriptions.push(attributionLine);
+  }
   return { embeds: descriptions.map((description, index) => index ? { description } : { ...head, description }) };
 }

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { HOUR } from "../dist/shared.js";
 import { buildDailyReport } from "../dist/daily/report.js";
+import { stripAnsi } from "../dist/market-analytics/display.js";
 import { MarketAnalytics } from "../dist/market-analytics/service.js";
 import { buildItemCard } from "../dist/market-commands/item-card.js";
 import { MarketCollector, marketHour } from "../dist/market-data/collector.js";
@@ -368,7 +369,7 @@ test("RC2 polls support unchanged comparisons, keep gaps, and share stored snaps
   store.close();
   store = new MarketStore(path);
   client = provider();
-  assert.equal(store.status().schemaVersion, 9);
+  assert.equal(store.status().schemaVersion, 10);
   const fresh = read().item(item.key, checkedAt);
   for (const hours of [6, 24, 168]) {
     const comparison = fresh[hours === 168 ? "change7d" : `change${hours}h`];
@@ -380,8 +381,8 @@ test("RC2 polls support unchanged comparisons, keep gaps, and share stored snaps
   assert.equal(fresh.current.validatedAt, checkedAt);
   const chart = read().history(item.key, "league", checkedAt);
   assert.ok(chart.points.some(({ timeBasis }) => timeBasis === "revalidated"));
-  const card = buildItemCard(fresh, fresh.range7d, "7d", checkedAt, { ...config.daily, analytics: config.analytics });
-  assert.equal(card.embeds[0].fields.find(({ name }) => name === "6h").value, "0%");
+  const card = buildItemCard(fresh, fresh.displayRange7d, "7d", checkedAt, { ...config.daily, analytics: config.analytics });
+  assert.match(stripAnsi(card.embeds[0].description), /6h\s+0%\s+\(0 (?:Div|Ex)\)/);
   assert.match(card.embeds[0].footer.text, /Confirmed unchanged/);
   assert.match(card.files[0].description, /unchanged checks/);
   for (const [from, to] of [[27, 29], [35, 39], [41, 41]])
@@ -578,7 +579,7 @@ test("v5 upgrades with durable expiry for old messages and preserves current-lea
   finally { store.close(); }
   store = new MarketStore(path, false, config.retention);
   try {
-    assert.equal(store.status().schemaVersion, 9);
+    assert.equal(store.status().schemaVersion, 10);
     const rows = keys.map(key => store.delivery.get(instance, bot, key));
     assert.deepEqual(rows.map(row => row.rolloverRequested), [1, 1, 0, 0, 0, 0]);
     assert.deepEqual(rows.map(row => row.expiresAt), [

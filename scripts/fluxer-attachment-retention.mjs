@@ -67,7 +67,7 @@ function probeCharts(settings, at, channel) {
     const options = { ...settings.daily, analytics: settings.analytics };
     const itemKey = JSON.stringify(["exchange", "Runes", "affordable-rune", null, null]);
     const entry = { id: "attachment-probe", generation: league.generation, itemKey,
-      addedAt: at, baseline: 0.02, quote: "divine" };
+      addedAt: at, baselineAt: at, baselineDivine: 0.02, baselineExalted: 8 };
     const [market] = new MarketCommands(analytics, options)
       .run("history", "Affordable Rune", { user: "1", channel, now: at });
     const charts = [];
@@ -77,7 +77,7 @@ function probeCharts(settings, at, channel) {
         { id: "affordable-rune", name: "Affordable Rune", price: 0.02 + step / 1000, activity: 3 },
       ]);
       const item = analytics.item(itemKey, now);
-      charts.push(renameChart(buildChaseCard(entry, item, item.range7d, now, options), chaseFilename(step)));
+      charts.push(renameChart(buildChaseCard(entry, item, item.displayRange7d, now, options), chaseFilename(step)));
     }
     return { chase: charts, market: renameChart(market, marketFilename) };
   } finally { store.close(); }

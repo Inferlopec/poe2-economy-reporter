@@ -22,13 +22,14 @@ test("Chase add is generation checked, exact-key unique, and preserves existing 
     store.recordDiscovery(null, { id: "league", name: "League" }, null, health(100));
     const league = store.currentLeague()!;
     const item = (itemKey: string, baseline: number | null) => ({
-      generation: league.generation, itemKey, addedAt: 200, baseline, quote: "divine" as const,
+      generation: league.generation, itemKey, addedAt: 200, baselineAt: 200,
+      baselineDivine: baseline, baselineExalted: null,
     });
     const first = store.chase.add(item("unique:variant-a", 4.5), 1);
     assert.equal(first.state, "added");
     const duplicate = store.chase.add(item("unique:variant-a", 9), 1);
     assert.equal(duplicate.state, "existing");
-    if (duplicate.state === "existing") assert.equal(duplicate.entry.baseline, 4.5);
+    if (duplicate.state === "existing") assert.equal(duplicate.entry.baselineDivine, 4.5);
     assert.equal(store.chase.add(item("unique:variant-b", null), 1).state, "full");
     assert.equal(store.chase.add({ ...item("late", null), generation: league.generation + 1 }, 10).state, "changed");
     assert.equal(store.chase.list().length, 1);
@@ -42,7 +43,7 @@ test("Chase projections rotate, retire fairly, clear payloads on removal, and re
     const league = store.currentLeague()!;
     const index = store.chase.ensure(chaseIndexSlot, destination)!;
     const added = store.chase.add({ generation: league.generation, itemKey: "item:variant", addedAt: 101,
-      baseline: null, quote: "exalted" }, 10);
+      baselineAt: 101, baselineDivine: null, baselineExalted: null }, 10);
     assert.equal(added.state, "added");
     if (added.state !== "added") return;
     const card = store.chase.ensure(added.entry.id, destination)!;
@@ -57,7 +58,7 @@ test("Chase projections rotate, retire fairly, clear payloads on removal, and re
     assert.deepEqual(store.chase.retired(destination, 10), []);
 
     const readded = store.chase.add({ generation: league.generation, itemKey: "item:variant", addedAt: 102,
-      baseline: 5, quote: "divine" }, 10);
+      baselineAt: 102, baselineDivine: 5, baselineExalted: null }, 10);
     assert.equal(readded.state, "added");
     if (readded.state !== "added") return;
     const newCard = store.chase.ensure(readded.entry.id, destination)!;
@@ -95,12 +96,12 @@ test("schema v3 is read-only compatible and upgrades transactionally with Chase"
     store.close();
     store = new MarketStore(path);
     try {
-      assert.equal(store.status().schemaVersion, 9);
+      assert.equal(store.status().schemaVersion, 10);
       assert.equal(store.delivery.get(destination.instance, destination.bot, "help/1/1")?.state, "pending");
       assert.deepEqual(store.chase.list(), []);
     } finally { store.close(); }
     const db = new DatabaseSync(path, { readOnly: true });
-    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 9);
+    assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 10);
     assert.ok(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'chase_projections'").get());
     db.close();
   } finally { await rm(dir, { recursive: true, force: true }); }

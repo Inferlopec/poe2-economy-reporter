@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { HOUR } from "../dist/shared.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { publicationGroup } from "../dist/market-data/taxonomy.js";
+import { stripAnsi } from "../dist/market-analytics/display.js";
 import { MarketAnalytics } from "../dist/market-analytics/service.js";
 import { buildPriceAlertMessage } from "../dist/alerts/presentation.js";
 import { evaluatePriceSignals, rankPriceSignals } from "../dist/alerts/signals.js";
@@ -170,19 +171,19 @@ test("core-currency alerts display observation-time Div equivalents at >= 1 Div 
   const { message } = buildPriceAlertMessage(signals, league, { timezone: config.daily.timezone, colors: config.alerts.colors });
   assert.equal(message.embeds.length, 3);
   const byTitle = new Map(message.embeds.map(embed => [embed.title.replace(/\\/g, ""), embed]));
-  const fields = (title: string) => new Map(byTitle.get(title)!.fields.map(field => [field.name, field.value]));
+  const plain = (title: string) => stripAnsi(byTitle.get(title)!.description);
 
-  const perfectEx = fields("perfect-exalted-orb");
-  assert.equal(perfectEx.get("Previous"), "400 Ex (1 Div)");
-  assert.equal(perfectEx.get("Current"), "600 Ex (2 Div)");
-  assert.equal(perfectEx.get("6h change"), "↑ +50% · +200 Ex");
+  const perfectEx = plain("▲ perfect-exalted-orb");
+  assert.match(perfectEx, /### 400 → 600 Ex \(2 Div\)/);
+  assert.match(perfectEx, /Prev\s+400 Ex \(1 Div\)/);
+  assert.match(perfectEx, /6h\s+\+50%\s+\(\+200 Ex\)/);
 
-  const perfectChaos = fields("perfect-chaos-orb");
-  assert.equal(perfectChaos.get("Previous"), "300 Ex");
-  assert.equal(perfectChaos.get("Current"), "450 Ex (1.5 Div)");
-  assert.equal(perfectChaos.get("6h change"), "↑ +50% · +150 Ex");
+  const perfectChaos = plain("▲ perfect-chaos-orb");
+  assert.match(perfectChaos, /### 300 → 450 Ex \(1\.5 Div\)/);
+  assert.match(perfectChaos, /Prev\s+300 Ex\n/);
+  assert.match(perfectChaos, /6h\s+\+50%\s+\(\+150 Ex\)/);
 
-  const divine = fields("divine");
-  assert.equal(divine.get("Previous"), "400 Ex");
-  assert.equal(divine.get("Current"), "500 Ex");
+  const divine = plain("▲ divine");
+  assert.match(divine, /### 400 → 500 Ex\n/);
+  assert.match(divine, /Prev\s+400 Ex\n/);
 });

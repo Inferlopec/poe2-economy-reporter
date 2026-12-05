@@ -6,6 +6,7 @@ import type { CurrentLeague, MarketGroup, MarketItem, MarketSource, SourceHealth
 import type { PriceQuote } from "../market-data/quotes.js";
 import type { MarketStore, StoredObservation } from "../market-data/store.js";
 import { coreCurrencies, dailyGroupsForSource } from "../market-data/taxonomy.js";
+import { resolveDisplayQuote } from "./display.js";
 import { movementGroups } from "./config.js";
 import type { AnalyticsConfig, MovementGroup } from "./config.js";
 import { point, referenceChange, referenceToleranceMs, summarizeHistory, valueObservation } from "./prices.js";
@@ -36,8 +37,15 @@ export interface ItemAnalysis extends CurrentPrice, Comparisons {
   league: CurrentLeague;
   item: MarketItem;
   quote: PriceQuote;
+  displayQuote: PriceQuote;
+  /** Current price status in the denomination selected for display. */
+  displayStatus: PriceStatus;
+  displayChange6h: PriceChange | null;
+  displayChange24h: PriceChange | null;
+  displayChange7d: PriceChange | null;
   lastKnown: ValuedObservation | null;
   range7d: PriceHistory;
+  displayRange7d: PriceHistory;
 }
 
 export interface CoreRate extends CurrentPrice, Comparisons {
@@ -45,6 +53,11 @@ export interface CoreRate extends CurrentPrice, Comparisons {
   name: string;
   quote: PriceQuote;
   rate: number | null;
+  /** Display denomination and values use rates from the current sample. */
+  displayQuote: PriceQuote;
+  displayStatus: PriceStatus;
+  displayRate: number | null;
+  displayChanges: Comparisons;
 }
 
 export interface DailyAnalysis {
@@ -103,6 +116,7 @@ export interface AlertObservation {
   current: ValuedObservation;
   change6h: PriceChange | null;
   activity: ValuedObservation["activity"];
+  referenceActivity?: ValuedObservation["activity"];
 }
 
 export interface AlertSnapshot {
@@ -233,13 +247,25 @@ class AnalyticsRead {
     };
   }
 
+  referenceActivity(reference: PricePoint): ValuedObservation["activity"] {
+    const validatedAt = reference.timeBasis === "revalidated" ? reference.at : undefined;
+    return this.value(reference.observation, validatedAt)?.activity ?? null;
+  }
+
   coreRates(): CoreRate[] {
     const health = this.health(currency);
     const latest = new Map([...this.latest(currency)].map((raw) => [raw.sourceId, raw]));
     return coreCurrencies.map((core) => {
       const current = this.current(latest.get(core.id), health, core.quote);
-      return { ...core, ...current, ...this.comparisons(current.current, core.quote),
-        rate: current.current?.[core.quote] ?? null };
+      const displayQuote = resolveDisplayQuote(core.id, "core_currency", core.quote, current.current);
+      const displayRate = current.current?.[displayQuote] ?? null;
+      const displayStatus = positive(displayRate) ? "fresh" : current.status;
+      const canonicalChanges = this.comparisons(current.current, core.quote);
+      const displayChanges = displayQuote === core.quote
+        ? canonicalChanges : this.comparisons(current.current, displayQuote);
+      return { ...core, ...current, ...canonicalChanges,
+        rate: current.current?.[core.quote] ?? null,
+        displayQuote, displayStatus, displayRate, displayChanges };
     });
   }
 }
@@ -308,17 +334,30 @@ export class MarketAnalytics {
       const quote = requiredQuote(item);
       const [raw] = read.latest(source, key);
       const current = read.current(raw, read.health(source), quote);
-      return { league: read.league, item, quote, ...current, ...read.comparisons(current.current, quote),
-        lastKnown: current.current && (current.current.divine !== null || current.current.exalted !== null)
-          ? current.current : read.lastKnown(key),
-        range7d: read.history(key, quote, "7d") };
+      const lastKnown = current.current && (current.current.divine !== null || current.current.exalted !== null)
+        ? current.current : read.lastKnown(key);
+      const comparisons = read.comparisons(current.current, quote);
+      const range7d = read.history(key, quote, "7d");
+      const displayQuote = resolveDisplayQuote(item.sourceId, item.group, quote, lastKnown);
+      const displayHasCurrent = positive(current.current?.[displayQuote]);
+      const displayStatus = displayHasCurrent ? "fresh" : current.status;
+      const displayValue = displayHasCurrent ? current.current : null;
+      const displayComparisons = read.comparisons(displayValue, displayQuote);
+      const displayRange7d = displayQuote === quote ? range7d : read.history(key, displayQuote, "7d");
+      return {
+        league: read.league, item, quote, displayQuote, displayStatus, ...current, ...comparisons,
+        displayChange6h: displayComparisons.change6h,
+        displayChange24h: displayComparisons.change24h,
+        displayChange7d: displayComparisons.change7d,
+        lastKnown, range7d, displayRange7d,
+      };
     });
   }
 
-  history(key: string, period: HistoryPeriod, now = Date.now()): PriceHistory | null {
+  history(key: string, period: HistoryPeriod, now = Date.now(), quoteOverride?: PriceQuote): PriceHistory | null {
     return this.read(now, (read) => {
       const item = this.store.item(read.league, key);
-      return item ? read.history(key, requiredQuote(item), period) : null;
+      return item ? read.history(key, quoteOverride ?? requiredQuote(item), period) : null;
     });
   }
 
@@ -370,8 +409,8 @@ export class MarketAnalytics {
       const coreStatus = groupStatus.core_currency!;
       const coreRates = read.coreRates();
       for (const rate of coreRates) {
-        if (rate.status === "missing_rate") coreStatus.missingRates++;
-        if (rate.status === "fresh" && !rate.change24h) coreStatus.missingHistory++;
+        if (rate.displayStatus === "missing_rate") coreStatus.missingRates++;
+        if (rate.displayStatus === "fresh" && !rate.displayChanges.change24h) coreStatus.missingHistory++;
       }
       return { league: read.league, warmup: currentLeagueWarmup(read.league, now, config),
         coreRates, movers, bossFragments: rankBossFragments(fragments, config.bossFragmentsLimit),
@@ -395,8 +434,9 @@ export class MarketAnalytics {
           const quote = requiredQuote(item);
           const { current } = read.current(raw, health, quote);
           if (!current || !point(current, quote)) continue;
-          observations.push({item, current, change6h: read.comparison(current, quote, 6, phaseStart),
-            activity: current.activity});
+          const change6h = read.comparison(current, quote, 6, phaseStart);
+          const referenceActivity = change6h ? read.referenceActivity(change6h.reference) : null;
+          observations.push({item, current, change6h, activity: current.activity, referenceActivity});
         }
       }
       return {league: read.league, warmup, observations};

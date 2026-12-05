@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildDailyReport } from "../dist/daily/report.js";
 import { validateMessage } from "../dist/fluxer/message.js";
+import { stripAnsi } from "../dist/market-analytics/display.js";
 import { marketConfig } from "../dist/market-data/config.js";
 import { dailyExample } from "./fixtures/daily-example.ts";
 
@@ -15,27 +16,33 @@ test("Daily defaults render exactly three themes and all 57 configured positions
   assert.deepEqual(messages, golden);
   assert.equal(messages.length, 3);
   assert.deepEqual(messages.map(({ embeds }) => embeds.length), [2, 3, 2]);
-  assert.deepEqual(messages.map(({ content }) => content.split("\n")[0]), ["**Currency Overview**", "**Crafting & Upgrades**", "**Equipment & Bossing**"]);
+  assert.deepEqual(messages.map(({ content }) => content.split("\n")[0]),
+    ["### Currency Overview", "### Crafting & Upgrades", "### Equipment & Bossing"]);
   for (const message of messages) validateMessage(message);
-  const currency = messages[0].embeds[0];
-  assert.equal(currency.fields.length, 6);
-  assert.equal(currency.fields[0].name, "Divine Orb");
-  assert.match(currency.fields[0].value, /^\*\*12 Ex\*\*/u);
-  assert.ok(messages[0].embeds[1].description.includes("%"));
-  assert.ok(messages[0].embeds[1].description.includes("Div"));
-  const rowCount = currency.fields.length + countMovers(messages) +
-    messages[2].embeds[1].description.split("\n").filter((line) => /^Turnover /.test(line)).length;
-  assert.equal(rowCount, 57);
+
+  const currencyPlain = stripAnsi(messages[0].embeds[0].description);
+  const currencyRows = currencyPlain.split("\n").filter((line) =>
+    /^(?:Divine Orb|Chaos Orb|Perfect Chaos|Perfect Exalt|Annulment|Mirror)\s+/.test(line));
+  assert.equal(currencyRows.length, 6);
+  assert.match(currencyRows[0], /^Divine Orb\s+12 Ex\s+\+20%\(\+2\)\s+\+10%\(\+1\)/);
+
+  const moversPlain = stripAnsi(messages[0].embeds[1].description);
+  assert.ok(moversPlain.includes("%"));
+  assert.ok(moversPlain.includes("Div"));
+  const bossPlain = stripAnsi(messages[2].embeds[1].description);
+  const bossCount = bossPlain.split("\n").filter((line) => /^\d+\.\s+/.test(line)).length;
+  assert.equal(currencyRows.length + countMovers(messages) + bossCount, 57);
   assert.ok(messages.every(({ content }) => content.includes("Synthetic Test League") &&
     content.includes("poe.ninja") && content.includes("Warmup")));
   assert.ok(messages.flatMap(({ embeds }) => embeds).every(({ footer }) => footer === undefined));
-  assert.match(messages[0].embeds[1].description, /🟢 Gainers[\s\S]*\+33\.3% \|\s+2\.4 Div \| Fracturing Orb[\s\S]*🔴 Losers/u);
-  assert.match(messages[2].embeds[1].description, /24h 🟢 \+33\.3%\nTurnover 1000 Div/u);
+  assert.match(moversPlain, /▲ Gainers[\s\S]*\+33\.3%\s+2\.4 Div\s+Fracturing Orb[\s\S]*▼ Losers/u);
+  assert.match(bossPlain, /1\.\s+5 Div\s+\+33\.3%\s+Vol 1,000 Div\s+Ancient Crisis Fragment/u);
 });
 
 function countMovers(messages: ReturnType<typeof buildDailyReport>) {
   return messages.flatMap(({ embeds }) => embeds).reduce((count, { description }) =>
-    count + (description?.split("\n").filter(line => /^\s*[+-].+% \|/u.test(line)).length ?? 0), 0);
+    count + (description ? stripAnsi(description).split("\n").filter((line) =>
+      /^\s*[+-]\d+(?:\.\d+)?%\s+/.test(line)).length : 0), 0);
 }
 
 test("empty healthy categories, no league, and all-source failure stay distinct", () => {
@@ -61,8 +68,12 @@ test("partial failure, stale data, history gaps, rates, warmup and variants are 
   data.groupStatus.core_currency.missingRates = 2;
   data.coreRates[1].rate = null;
   data.coreRates[1].status = "missing_rate";
-  data.coreRates[0].change24h.absolute = -2;
-  data.coreRates[0].change7d.absolute = 0;
+  data.coreRates[1].displayRate = null;
+  data.coreRates[1].displayStatus = "missing_rate";
+  data.coreRates[0].displayChanges.change24h.absolute = -2;
+  data.coreRates[0].displayChanges.change24h.percent = -14.3;
+  data.coreRates[0].displayChanges.change7d.absolute = 0;
+  data.coreRates[0].displayChanges.change7d.percent = 0;
   data.bossFragments[0].change24h = null;
   const report = buildDailyReport(data, now, options);
   const mover = report[0].embeds[1];
@@ -70,9 +81,10 @@ test("partial failure, stale data, history gaps, rates, warmup and variants are 
   assert.ok(mover.footer.text.includes("Unavailable source"));
   assert.ok(mover.footer.text.includes("Insufficient 24h history"));
   assert.match(report[0].embeds[0].footer.text, /🟡 Missing exchange rates/u);
-  assert.equal(report[0].embeds[0].fields[0].value, "**12 Ex**\n24h 🔴 -2 Ex\n7d 0 Ex");
-  assert.equal(report[0].embeds[0].fields[1].value, "**N/A**\n24h N/A\n7d N/A");
-  assert.match(report[2].embeds[1].description, /24h N\/A\nTurnover 1000 Div/);
+  const corePlain = stripAnsi(report[0].embeds[0].description);
+  assert.match(corePlain, /Divine Orb\s+12 Ex\s+-14\.3%\(-2\)\s+0%\(0\)/);
+  assert.match(corePlain, /Chaos Orb\s+N\/A\s+N\/A\s+N\/A/);
+  assert.match(stripAnsi(report[2].embeds[1].description), /1\.\s+5 Div\s+N\/A\s+Vol 1,000 Div/);
   assert.ok(report[0].content.includes("Warmup"));
   const variant = dailyExample(now).movers.currency_movers.gainers[1].item.variant;
   assert.equal(variant, "Variant II");
@@ -82,12 +94,13 @@ test("partial failure, stale data, history gaps, rates, warmup and variants are 
 test("long names are sanitized and large configured results split without dropping rows", () => {
   const long = dailyExample(now, { longNames: true });
   long.movers.currency_movers.gainers[0].item.name = "x".repeat(88) + "📈 trailing text";
-  long.movers.currency_movers.gainers[1].item.name = `@everyone ${"x".repeat(200)}\u202e`;
+  long.movers.currency_movers.gainers[1].item.name = `@everyone \u001b[31m${"x".repeat(200)}\u202e`;
   const report = buildDailyReport(long, now, options);
   assert.equal(report.length, 3);
   assert.ok(report[0].embeds[1].description.includes("@\u200b"));
   assert.ok(report[0].embeds[1].description.includes("Variant II"));
   assert.doesNotMatch(report[0].embeds[1].description, /\p{Surrogate}/u);
+  assert.doesNotMatch(stripAnsi(report[0].embeds[1].description), /\[31m/);
   assert.ok(report[0].embeds[1].description.length < 4096);
   for (const message of report) validateMessage(message);
 
@@ -97,29 +110,44 @@ test("long names are sanitized and large configured results split without droppi
   assert.equal(countMovers(large), 1000);
 });
 
-test("Exalted-quoted non-Divine core currencies display Divine equivalent at or above 1 Div", () => {
+test("Exalted-quoted non-Divine core currencies switch to Divine at or above 1 Div with authentic Div deltas", () => {
   const data = dailyExample(now, { rowsPerSide: 0 });
-  const setCore = (id: string, rate: number, divine: number | null) => {
+  const setCore = (id: string, rate: number, divine: number | null, divDelta?: { abs24: number; pct24: number; abs7: number; pct7: number }) => {
     const entry = data.coreRates.find((row) => row.id === id)!;
     entry.rate = rate;
     entry.current = { ...entry.current, exalted: entry.quote === "exalted" ? rate : null, divine };
+    entry.displayQuote = id !== "divine" && id !== "mirror" && divine !== null &&
+      (divine >= 1 || 1 - divine <= Number.EPSILON)
+      ? "divine" : entry.quote;
+    entry.displayRate = entry.current[entry.displayQuote] ?? null;
+    entry.displayStatus = entry.displayRate === null ? "missing_rate" : "fresh";
+    if (divDelta && divine !== null) {
+      const curPt = { ...entry.change24h.current, quote: "divine" as const, price: divine };
+      const ref24 = { ...entry.change24h.reference, quote: "divine" as const, price: divine - divDelta.abs24 };
+      const ref7 = { ...entry.change7d.reference, quote: "divine" as const, price: divine - divDelta.abs7 };
+      entry.displayChanges = {
+        change6h: null,
+        change24h: { current: curPt, reference: ref24, absolute: divDelta.abs24, percent: divDelta.pct24 },
+        change7d: { current: curPt, reference: ref7, absolute: divDelta.abs7, percent: divDelta.pct7 },
+      };
+    }
   };
   setCore("divine", 500, 1);
   setCore("chaos", 400, null);
   setCore("perfect-chaos-orb", 499, 0.999);
-  setCore("perfect-exalted-orb", 1240, 2.154);
-  setCore("annul", 500, 1);
+  setCore("perfect-exalted-orb", 1240, 2.154, { abs24: 0.25, pct24: 13.1, abs7: -0.1, pct7: -4.4 });
+  setCore("annul", 500, 1, { abs24: 0.1, pct24: 11.1, abs7: 0.2, pct7: 25 });
   setCore("mirror", 800, 800);
 
-  const fields = buildDailyReport(data, now, options)[0].embeds[0].fields;
-  assert.equal(fields[0].value, "**500 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
-  assert.equal(fields[1].value, "**400 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
-  assert.equal(fields[2].value, "**499 Ex**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
-  assert.equal(fields[3].value, "**1240 Ex (2.15 Div)**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
-  assert.equal(fields[4].value, "**500 Ex (1 Div)**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
-  assert.equal(fields[5].value, "**800 Div**\n24h 🟢 +2 Div\n7d 🟢 +1 Div");
+  const plain = stripAnsi(buildDailyReport(data, now, options)[0].embeds[0].description);
+  assert.match(plain, /Divine Orb\s+500 Ex\s+\+20%\(\+2\)\s+\+10%\(\+1\)/);
+  assert.match(plain, /Chaos Orb\s+400 Ex\s+\+20%\(\+2\)\s+\+10%\(\+1\)/);
+  assert.match(plain, /Perfect Chaos\s+499 Ex\s+\+20%\(\+2\)\s+\+10%\(\+1\)/);
+  assert.match(plain, /Perfect Exalt\s+2\.15 Div\s+\+13\.1%\(\+0\.25\)\s+-4\.4%\(-0\.1\)/);
+  assert.match(plain, /Annulment\s+1 Div\s+\+11\.1%\(\+0\.1\)\s+\+25%\(\+0\.2\)/);
+  assert.match(plain, /Mirror\s+800 Div\s+\+20%\(\+2\)\s+\+10%\(\+1\)/);
 
-  setCore("annul", 500, 1 - Number.EPSILON);
-  const epsilonFields = buildDailyReport(data, now, options)[0].embeds[0].fields;
-  assert.equal(epsilonFields[4].value, "**500 Ex (1 Div)**\n24h 🟢 +2 Ex\n7d 🟢 +1 Ex");
+  setCore("annul", 500, 1 - Number.EPSILON, { abs24: 0.1, pct24: 11.1, abs7: 0.2, pct7: 25 });
+  const epsilonPlain = stripAnsi(buildDailyReport(data, now, options)[0].embeds[0].description);
+  assert.match(epsilonPlain, /Annulment\s+1 Div\s+\+11\.1%\(\+0\.1\)\s+\+25%\(\+0\.2\)/);
 });

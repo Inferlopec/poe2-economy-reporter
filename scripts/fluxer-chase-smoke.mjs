@@ -100,13 +100,13 @@ async function smoke() {
     const first = await present(cardKey);
     const render = () => {
       const item = analytics.item(entry.itemKey, now);
-      return buildChaseCard(entry, item, item.range7d, now, options);
+      return buildChaseCard(entry, item, item.displayRange7d, now, options);
     };
     const firstId = await image(first, render().files[0]);
     const index = await present(indexKey);
     assert.equal(index.id, empty.id);
     assert.ok(index.pinned && index.embeds[0].description.includes(`[Affordable Rune](${link(first.id)})`));
-    assert.match(index.embeds[0].description, /0\.02 Div · Δ24h/);
+    assert.match(index.embeds[0].description, /\*\*8 Ex\*\* · /);
     const indexList = run("list");
     assert.equal(indexList.embeds[0].url, link(index.id));
     assert.match(run("add Affordable Rune").content, /Already tracking/);
@@ -123,8 +123,8 @@ async function smoke() {
     assert.equal(embed.type, "rich");
     assert.equal(embed.title, expected.embeds[0].title);
     assert.equal(embed.description, expected.embeds[0].description);
-    assert.deepEqual(embed.fields.map(({name, value, inline}) => ({name, value, inline: Boolean(inline)})),
-      expected.embeds[0].fields.map(({name, value, inline}) => ({name, value, inline: Boolean(inline)})));
+    assert.deepEqual((embed.fields ?? []).map(({name, value, inline}) => ({name, value, inline: Boolean(inline)})),
+      (expected.embeds[0].fields ?? []).map(({name, value, inline}) => ({name, value, inline: Boolean(inline)})));
 
     now += HOUR;
     store.recordOverview(league, poll("Runes", "exchange", now, "unavailable"));
@@ -144,8 +144,31 @@ async function smoke() {
     const resumedId = await image(resumed, png);
     assert.notEqual(resumedId, updatedId);
     assert.match(resumed.embeds[0].description, /Tracking active/);
+
+    const crossing = {id: "quote-switch-core", name: "Quote Switch Core", price: 200};
+    sample(store, league, "SoulCores", "exchange", now - HOUR, [crossing], "exalted", {});
+    sample(store, league, "SoulCores", "exchange", now, [{...crossing, price: 210}], "exalted", {});
+    assert.match(run(`add ${crossing.name}`).content, /Now tracking/);
+    await step();
+    const crossingEntry = store.chase.list().find(row => row.itemKey.includes(crossing.id));
+    const crossingKey = store.chase.projection(crossingEntry.id).key;
+    const beforeSwitch = await present(crossingKey);
+    assert.match(beforeSwitch.embeds[0].description, /### 210 Ex/);
+    assert.equal(beforeSwitch.attachments.length, 1);
+    now += HOUR;
+    sample(store, league, "SoulCores", "exchange", now, [{...crossing, price: 1.2}]);
+    await step();
+    const afterSwitch = await present(crossingKey);
+    assert.equal(afterSwitch.id, beforeSwitch.id);
+    assert.match(afterSwitch.embeds[0].description, /### 1\.2 Div/);
+    assert.match(afterSwitch.embeds[0].description, /7d history: N\/A/);
+    assert.equal(afterSwitch.attachments.length, 0);
+    assert.match(run(`remove ${crossing.name}`).content, /Stopped tracking/);
+    await step();
+
     const result = { check: "chase_round_trip", version: lookup.version, index: link(index.id), card: link(resumed.id),
-      message: resumed.id, attachments: [firstId, updatedId, resumedId], fields: resumed.embeds[0].fields.length,
+      message: resumed.id, attachments: [firstId, updatedId, resumedId],
+      removedOnSwitch: beforeSwitch.attachments[0].id, fields: resumed.embeds[0].fields?.length ?? 0,
       bytes: png.bytes.byteLength, kept: keep };
     if (keep) {
       const chartPath = join(dir, png.filename);

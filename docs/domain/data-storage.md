@@ -1,6 +1,6 @@
 # Market Data & SQLite Storage
 
-Canonical reference for `src/market-data/` (poe.ninja API, catalog taxonomy, request/cache policy, SQLite schema v9, league rollover).
+Canonical reference for `src/market-data/` (poe.ninja API, catalog taxonomy, request/cache policy, SQLite schema v10, league rollover).
 
 ## poe.ninja Public API Contract
 
@@ -53,11 +53,12 @@ Internal application safeguards in `provider.ts`, `request-policy.ts`, `collecto
 - Diagnostics fields (Unix ms; observation/freshness null for discovery): `checkedAt`, `lastSuccessAt`, `lastChangedAt`, `latestObservationAt` (provider ts if present, else first retrieval minus `Age`), `freshnessAt` (`max(elapsed Date, Age)`; accepted unchanged without either header uses check time).
 - Only changed normalized content writes item observations/rates. Valid unchanged 304 or identical 200 links to the source's last changed snapshot (matching change time & content digest) without copying rows, adding a historical point only in its own collection hour when cache-adjusted time ≥ linked snapshot retrieval. Failed/skipped/stale checks add no point. Missing prices/activity are SQL `NULL`; reported `0` activity is valid zero.
 
-## League Discovery, Rollover & SQLite v9
+## League Discovery, Rollover & SQLite v10
 
 - Discovery rejects empty or malformed `/leagues` lists and case-insensitive duplicate IDs or names. A first entry marked Standard, Hardcore, SSF, Ruthless, or private is ineligible. A rejected response leaves the current league unchanged, even if a later entry is eligible.
 - Persist `current_league.selectedAt` (UTC) on first selection. `market.league_start_by_id` is separate optional diagnostic metadata.
 - Verified league transition executes in one SQLite transaction: discard old market data, cancel remaining Daily, clear alert confirmation/signal state and Chase watchlist, retire old Chase cards, preserve prior-day alert quota accounting and minimal Fluxer cleanup markers. New-league collection starts immediately without waiting for Fluxer.
-- Storage engine: bundled `node:sqlite`, schema **v9**, parameterized SQL, foreign keys, WAL + `synchronous=FULL`, auto-checkpoint 1,000 pages, directory writer lock (`proper-lockfile`).
+- Storage engine: bundled `node:sqlite`, schema **v10**, parameterized SQL, foreign keys, WAL + `synchronous=FULL`, auto-checkpoint 1,000 pages, directory writer lock (`proper-lockfile`).
+- The v10 migration preserves Chase entries, projections, and delivery ownership. Existing baselines enter the pending state described in [the Chase contract](market-chase.md).
 - Rollover returns deleted pages to SQLite's freelist and runs a non-blocking WAL truncate checkpoint; offline `VACUUM` shrinks the host file if needed.
 - Measured baseline (Node 24, WSL ext4): 120d × 5,000 variants (14.4M observations) = **~696 MiB** main DB + **~523 MiB** peak rollover WAL (~92s rollover; 99.98% pages reusable).

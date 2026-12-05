@@ -2,13 +2,17 @@ import { marketDataLink } from "../market-data/attribution.js";
 import { categoryColors, safeText } from "../fluxer/message.js";
 import type { Message, RichEmbed } from "../fluxer/message.js";
 import type { AnalyticsConfig } from "../market-analytics/config.js";
-import { display, formatCoreRate, formatTime } from "../market-analytics/display.js";
+import {
+  ANSI, ansiBlock, ansiSigned, formatAmount, formatDateSpan, formatDayMonth,
+  formatNumber, formatPercent, formatShortTime, formatSignedAmount, quoteUnit,
+} from "../market-analytics/display.js";
 import type { PriceChange, PriceHistory, ValuedObservation } from "../market-analytics/prices.js";
 import { eligibility } from "../market-analytics/ranking.js";
 import type { HistoryPeriod, ItemAnalysis, PriceStatus } from "../market-analytics/service.js";
 import type { MarketGroup } from "../market-data/model.js";
 import type { PriceQuote } from "../market-data/quotes.js";
 import { renderMarketChart } from "./chart.js";
+import type { MarketChartOptions } from "./chart.js";
 import { itemLabel } from "./search.js";
 
 export interface CardOptions {
@@ -17,6 +21,14 @@ export interface CardOptions {
   analytics: AnalyticsConfig;
 }
 
+export interface ChaseTrackingInfo {
+  baselineAt: number | null;
+  baseline: number | null;
+  quote: PriceQuote;
+  percent: number | null;
+  absolute: number | null;
+  activeLabel?: string;
+}
 
 export const statusLabel: Record<PriceStatus, string> = {
   fresh: "",
@@ -29,27 +41,25 @@ export const statusLabel: Record<PriceStatus, string> = {
 };
 
 export function label(value: string, limit: number): string {
-  const clean = value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\p{Surrogate}/gu, "�")
+  const clean = value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\p{Surrogate}/gu, "")
     .replace(/\s+/gu, " ").trim() || "Unknown";
   return clean.length <= limit ? safeText(clean)
     : safeText(clean.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "") + "…");
 }
 
 export function amount(value: number | null | undefined, quote: PriceQuote): string {
-  return value == null ? "N/A" : `${display(value)} ${quote === "divine" ? "Div" : "Ex"}`;
+  return formatAmount(value, quote);
 }
 
 export function changeLabel(change: PriceChange | null): string {
   if (!change) return "N/A";
   const { percent } = change;
-  return `${percent > 0 ? "↑ +" : percent < 0 ? "↓ " : ""}${display(percent)}%`;
+  return `${percent > 0 ? "▲ " : percent < 0 ? "▼ " : ""}${formatPercent(percent)}`;
 }
 
 export function quotedPrice(analysis: ItemAnalysis, value: ValuedObservation | null): string {
-  if (!value || (value.divine === null && value.exalted === null)) return "N/A";
-  if (analysis.item.group === "core_currency" && value[analysis.quote] !== null)
-    return formatCoreRate(analysis.item.sourceId, analysis.quote, value[analysis.quote], value.divine);
-  return `${amount(value.divine, "divine")} / ${amount(value.exalted, "exalted")}`;
+  const quote = analysis.displayQuote;
+  return formatAmount(value?.[quote], quote);
 }
 
 function safeThumbnail(url: string | null): RichEmbed["thumbnail"] {
@@ -68,54 +78,131 @@ function timeBasis(value: ValuedObservation): string {
   return value.timeBasis === "cache_age" ? "Estimated observation" : "First retrieved";
 }
 
+function formatRangeText(series: PriceHistory | null): string {
+  if (!series || series.min === null || series.max === null) return "N/A";
+  return `${formatNumber(series.min)} – ${formatNumber(series.max)} ${quoteUnit(series.quote)}`;
+}
+
+function changeRow(horizon: string, change: PriceChange | null): string {
+  const key = `${ANSI.dim}${horizon.padEnd(5)}${ANSI.reset}`;
+  if (!change || !Number.isFinite(change.percent) || !Number.isFinite(change.absolute)) {
+    return `${key} ${ANSI.dim}N/A${ANSI.reset}`;
+  }
+  const pct = formatPercent(change.percent).padEnd(8);
+  const abs = `(${formatSignedAmount(change.absolute, change.current.quote)})`;
+  return `${key} ${ansiSigned(`${pct} ${abs}`, change.percent)}`;
+}
+
 export function buildItemCard(
   analysis: ItemAnalysis, history: PriceHistory | null, period: HistoryPeriod, now: number, options: CardOptions,
-  retainedCoverage?: string, chartTitle?: string,
+  retainedCoverage?: string, chartTitle?: string, chase?: ChaseTrackingInfo,
 ): Message {
-  const { item, quote, current, lastKnown: value, range7d, status } = analysis;
+  const { item, current, lastKnown: value, displayStatus } = analysis;
   const lastKnown = value !== null && value !== current;
   const activity = (current ?? value)?.activity;
   const validatedAt = (current ?? value)?.validatedAt;
   const minimum = eligibility(item, options.analytics)?.minActivity;
-  const warning = [];
-  if (status !== "fresh") warning.push(statusLabel[status]);
+  const warning: string[] = [];
+  if (displayStatus !== "fresh") warning.push(statusLabel[displayStatus]);
   if (activity && minimum !== undefined && activity.value < minimum)
     warning.push(activity.kind === "listings" ? "Low listing count behind this estimate" : "Low trading volume");
   const color = item.group ? options.colors[item.group] : categoryColors.currency_movers;
   const thumbnail = safeThumbnail(item.iconUrl);
-  const file = history && retainedCoverage === undefined ? renderMarketChart(history, options.timezone, color, chartTitle) : null;
+
+  const chartOptions: MarketChartOptions = {};
+  if (history) {
+    const heroValue = value?.[history.quote];
+    if (heroValue != null && Number.isFinite(heroValue)) {
+      chartOptions.headerPrice = formatAmount(heroValue, history.quote);
+    }
+    if (chase && chase.quote === history.quote && chase.baseline !== null && Number.isFinite(chase.baseline)) {
+      chartOptions.baseline = chase.baseline;
+      if (chase.percent !== null && Number.isFinite(chase.percent)) {
+        chartOptions.headerDelta = {
+          text: formatPercent(chase.percent, 1),
+          positive: chase.percent >= 0,
+        };
+      }
+    }
+  }
+  const file = history && retainedCoverage === undefined
+    ? renderMarketChart(history, options.timezone, color, chartTitle, chartOptions) : null;
   const coverage = history?.coverage;
   const validations = history?.points.filter(({ timeBasis }) => timeBasis === "revalidated").length ?? 0;
-  const date = (time: number) => formatTime(time, options.timezone);
-  const range = (series: PriceHistory | null) =>
-    `${amount(series?.min, quote)} / ${amount(series?.max, quote)}`;
+
   const category = [item.source, item.category].filter((part, index, entries) => part && entries.indexOf(part) === index)
     .map(part => label(part!, 80)).join(" · ");
+  const subtitleParts = [category, label(analysis.league.name, 100), ...(chase?.activeLabel ? [chase.activeLabel] : [])];
+
+  const heroPriceText = quotedPrice(analysis, value);
+  const heroLine = `### ${heroPriceText}${lastKnown ? " (last known)" : ""}`;
+
+  const perfLines = [
+    changeRow("6h", analysis.displayChange6h),
+    changeRow("24h", analysis.displayChange24h),
+    changeRow("7d", analysis.displayChange7d),
+  ];
+
+  const rangeSeries = history ?? (period === "7d" ? analysis.displayRange7d : null);
+  const rangeLabel = period === "7d" ? "7d Range" : `${period} Range`;
+  const activityLabel = activity?.kind === "listings" || item.family === "stash" ? "Listings" : "Volume";
+  const activityValue = activity?.kind === "listings"
+    ? formatNumber(activity.value, 0) : formatAmount(activity?.value, "divine");
+
+  const metaLines: string[] = [];
+  const labelWidth = chase ? 13 : 10;
+  if (chase) {
+    const sinceLabel = chase.baselineAt === null ? "Since" : `Since ${formatDayMonth(chase.baselineAt, options.timezone)}`;
+    const sinceValue = chase.percent === null || chase.absolute === null || !Number.isFinite(chase.percent)
+      ? `${ANSI.dim}N/A${ANSI.reset}`
+      : ansiSigned(
+          `${formatPercent(chase.percent).padEnd(8)} (${formatSignedAmount(chase.absolute, chase.quote)})`,
+          chase.percent,
+        );
+    metaLines.push(`${ANSI.dim}${sinceLabel.padEnd(labelWidth)}${ANSI.reset} ${sinceValue}`);
+    const baseText = formatAmount(chase.baseline, chase.quote);
+    metaLines.push(
+      `${ANSI.dim}${"Baseline".padEnd(labelWidth)}${ANSI.reset} ` +
+      `${chase.baseline !== null ? `${ANSI.white}${baseText}${ANSI.reset}` : `${ANSI.dim}N/A${ANSI.reset}`}`,
+    );
+  }
+  const rangeText = formatRangeText(rangeSeries);
+  metaLines.push(
+    `${ANSI.dim}${rangeLabel.padEnd(labelWidth)}${ANSI.reset} ` +
+    `${rangeText !== "N/A" ? `${ANSI.white}${rangeText}${ANSI.reset}` : `${ANSI.dim}N/A${ANSI.reset}`}`,
+  );
+  metaLines.push(
+    `${ANSI.dim}${activityLabel.padEnd(labelWidth)}${ANSI.reset} ` +
+    `${activityValue !== "N/A" ? `${ANSI.white}${activityValue}${ANSI.reset}` : `${ANSI.dim}N/A${ANSI.reset}`}`,
+  );
+
+  const coverageText = retainedCoverage ?? (file && coverage
+    ? `${formatDateSpan(coverage.firstAt, coverage.lastAt, options.timezone)} ` +
+      `(${coverage.count - validations} obs${validations ? `, ${validations} unchanged` : ""})`
+    : "N/A (fewer than 2 observations)");
+
+  const descriptionParts = [
+    `-# ${subtitleParts.join(" · ")}`,
+    heroLine,
+    ansiBlock(perfLines),
+    ansiBlock(metaLines),
+    ...(warning.length ? [`> [!WARNING]\n> ${warning.join(" · ")}`] : []),
+    `-# ${period} history: ${coverageText} · ${marketDataLink}`,
+  ];
+
+  const footerText = [
+    value && `${lastKnown ? "Last known · " : ""}${timeBasis(value)}`,
+    current && current !== value && `Current snapshot · ${timeBasis(current)}`,
+    validatedAt !== undefined && `Confirmed unchanged ${formatShortTime(validatedAt, options.timezone)}`,
+  ].filter(Boolean).join(" · ") || "No market observation";
+
   const embed: RichEmbed = {
     title: label(itemLabel(item), 115),
     color,
     ...(thumbnail ? { thumbnail } : {}),
-    description: [category, marketDataLink,
-      ...warning.map(text => `🟡 ${text}`)].join("\n"),
-    fields: [
-      { name: lastKnown ? "Last known price" : "Price", value: quotedPrice(analysis, value), inline: true },
-      { name: activity?.kind === "listings" || item.family === "stash" ? "Listings" : "Trade Volume",
-        value: activity?.kind === "listings" ? display(activity.value, 0) : amount(activity?.value, "divine"), inline: true },
-      { name: "7d low / high", value: range(range7d), inline: true },
-      { name: "6h", value: changeLabel(analysis.change6h), inline: true },
-      { name: "24h", value: changeLabel(analysis.change24h), inline: true },
-      { name: "7d", value: changeLabel(analysis.change7d), inline: true },
-      { name: `History (${period})`, value: retainedCoverage ?? (file && coverage
-        ? `${date(coverage.firstAt)} – ${date(coverage.lastAt)} · ${coverage.count - validations} observations` +
-          (validations ? ` · ${validations} unchanged checks` : "") +
-          (period === "7d" ? "" : `\nLow / high · ${range(history)}`)
-        : "N/A · fewer than two distinct priced observation times") },
-    ],
-    footer: { text: [label(analysis.league.name, 100),
-      value && `${lastKnown ? "Last known · " : ""}${timeBasis(value)} ${date(value.at)}`,
-      current && current !== value && `Current snapshot · ${timeBasis(current)} ${date(current.at)}`,
-      validatedAt !== undefined && `Confirmed unchanged ${date(validatedAt)}`,
-      `Updated ${date(now)}`].filter(Boolean).join(" · ") },
+    description: descriptionParts.join("\n"),
+    footer: { text: footerText },
+    timestamp: new Date(value?.at ?? now).toISOString(),
     ...(file ? { image: { url: `attachment://${file.filename}`,
       ...(file.description ? { description: file.description } : {}) } } : {}),
   };

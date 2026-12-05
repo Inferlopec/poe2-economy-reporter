@@ -203,7 +203,7 @@ test("missing or malformed Retry-After uses 300 seconds; 403 requires recovery a
     await harness.pause(300_000);
   }
   assert.equal(await collector.collect(marketHour(start), signal), "paused");
-  assert.equal(store.status().schemaVersion, 9);
+  assert.equal(store.status().schemaVersion, 10);
   store.close();
 
   store = new MarketStore(path);

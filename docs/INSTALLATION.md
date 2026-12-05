@@ -141,6 +141,10 @@ Stop RC2 and take a complete backup before starting RC3. The first writable open
 
 Earlier `0.4.0-rc.1` upgrade notes are in [CHANGELOG.md](../CHANGELOG.md). Prior Gryt/webhook deployments are a fresh replacement install with a dedicated volume and no automatic state migration.
 
+### Upgrading from schema v9
+
+Before starting a build that uses schema v10, stop the reporter and back up the data volume. The first writable open upgrades the database in a transaction. The Chase watchlist keeps its cards and starts each existing baseline again from fresh market data. RC3 rejects a v10 database. To return to RC3, restore the pre-upgrade v9 backup into an empty data volume.
+
 ## Source development and standalone collection
 
 Run from a local source checkout using the build overlay (separate project/volume from the release install):

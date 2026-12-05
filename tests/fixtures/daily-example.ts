@@ -126,6 +126,10 @@ export function dailyExample(now: number, options: { rowsPerSide?: number; longN
       const reference = { ...current, at: now - 86_400_000, price: 10 + index };
       return { id: currency.id, name: currency.name, quote: currency.quote, status: "fresh" as const, current,
         lastKnown: current, rate: current.price, change24h: { current, reference, absolute: 2, percent: 20 },
+        displayQuote: currency.quote as "divine" | "exalted", displayStatus: "fresh" as const,
+        displayRate: current.price, displayChanges: { change6h: null,
+          change24h: { current, reference, absolute: 2, percent: 20 },
+          change7d: { current, reference: { ...reference, at: now - 7 * 86_400_000 }, absolute: 1, percent: 10 } },
         change6h: null, change7d: { current, reference: { ...reference, at: now - 7 * 86_400_000 }, absolute: 1,
           percent: 10 } };
     }),
