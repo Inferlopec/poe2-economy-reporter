@@ -80,8 +80,8 @@ export interface RetentionHours {
 }
 
 export const defaultRetentionHours: Readonly<RetentionHours> = Object.freeze({
-  dailyHours: 72,
-  alertsHours: 72,
+  dailyHours: 24,
+  alertsHours: 24,
   marketHours: 24,
 });
 

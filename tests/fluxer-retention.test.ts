@@ -38,6 +38,8 @@ function fixture(ttl = {dailyHours: 72, alertsHours: 72, marketHours: 24}) {
 
 test("retention settings validate approved keys, defaults, and bounds", () => {
   assert.deepEqual(retentionConfigSchema(), defaultRetentionConfig);
+  assert.equal(retentionConfigSchema().dailyHours, 24);
+  assert.equal(retentionConfigSchema().alertsHours, 24);
   assert.deepEqual(retentionConfigSchema({daily_hours: 48, alerts_hours: 96, market_hours: 12,
     cleanup_interval_minutes: 15}), {dailyHours: 48, alertsHours: 96, marketHours: 12,
     cleanupIntervalMinutes: 15});

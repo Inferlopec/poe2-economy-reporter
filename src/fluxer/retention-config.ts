@@ -6,8 +6,8 @@ export interface RetentionConfig {
 }
 
 export const defaultRetentionConfig: Readonly<RetentionConfig> = Object.freeze({
-  dailyHours: 72,
-  alertsHours: 72,
+  dailyHours: 24,
+  alertsHours: 24,
   marketHours: 24,
   cleanupIntervalMinutes: 60,
 });

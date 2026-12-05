@@ -65,7 +65,7 @@ The bot evaluates fresh snapshots after each completed hourly collection cycle. 
 
 ## Lifecycle and cleanup
 
-Bot-owned messages are checked hourly. Default lifetimes are 72 hours for Daily and Alerts and 24 hours for Market bot replies; active Chase cards, the Chase index, and the pinned Market welcome do not expire. Completed `!poe` commands in `#market` are deleted only after Fluxer confirms every part of the bot's reply.
+Bot-owned messages are checked hourly. Default lifetimes are 24 hours for Daily, Alerts, and Market bot replies; active Chase cards, the Chase index, and the pinned Market welcome do not expire. Completed `!poe` commands in `#market` are deleted only after Fluxer confirms every part of the bot's reply.
 
 ## CLI & standalone collector
 

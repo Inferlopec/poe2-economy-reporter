@@ -583,7 +583,7 @@ test("v5 upgrades with durable expiry for old messages and preserves current-lea
     const rows = keys.map(key => store.delivery.get(instance, bot, key));
     assert.deepEqual(rows.map(row => row.rolloverRequested), [1, 1, 0, 0, 0, 0]);
     assert.deepEqual(rows.map(row => row.expiresAt), [
-      before + 3 * HOUR, before + 72 * HOUR, before + 6 * HOUR, null, selectedAt + 3 * HOUR, selectedAt + 72 * HOUR,
+      before + 3 * HOUR, before + 24 * HOUR, before + 6 * HOUR, null, selectedAt + 3 * HOUR, selectedAt + 24 * HOUR,
     ]);
   } finally { store.close(); }
 });

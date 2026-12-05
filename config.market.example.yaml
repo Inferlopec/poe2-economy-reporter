@@ -55,8 +55,8 @@ chase:
   max_items: 10
 
 retention:
-  daily_hours: 72
-  alerts_hours: 72
+  daily_hours: 24
+  alerts_hours: 24
   market_hours: 24
   cleanup_interval_minutes: 60
 
