@@ -316,6 +316,26 @@ test("SQLite item analysis uses dated quotes and supports 24h, 7d, 30d and full-
   assert.equal(market.daily(now).movers.socketables.gainers.length, 0);
 });
 
+test("89 consecutive collection hours stay connected when cache age crosses hour boundaries", async (t) => {
+  const { store, league, market } = await storeFor(t);
+  const offsets = [0, 900, 0, 3900];
+  for (let h = -88; h <= 0; h++) {
+    const time = at(h) + 60_000;
+    save(store, league, runes, time, [["cached", 100 + h, null]], {
+      poll: { cacheAgeSeconds: offsets[(h + 88) % offsets.length] },
+    });
+  }
+  const key = item(runes, "cached").key;
+  const history = market.history(key, "league", now + 60_000);
+  assert.equal(history.points.length, 89);
+  assert.equal(history.fromHour, hour(at(-88)));
+  assert.deepEqual(history.gaps, []);
+  assert.equal(history.points[1].at, at(-87) + 60_000 - 900_000);
+  const dailyWindow = market.history(key, "24h", now + 60_000);
+  assert.equal(dailyWindow.points.length, 25);
+  assert.deepEqual(dailyWindow.gaps, []);
+});
+
 test("unchanged polls with a mismatched fingerprint cannot refresh a snapshot, and outages preserve last-known prices", async (t) => {
   const { store, league, market } = await storeFor(t);
   save(store, league, runes, at(-25), [["a", 0.5, 100]]);

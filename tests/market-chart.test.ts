@@ -165,3 +165,16 @@ test("gapped observations are separated instead of drawing a bridge", () => {
   assert.deepEqual([...raster.subarray(gap, gap + 9)], [47, 43, 42, 47, 43, 42, 47, 43, 42]);
   assert.match(image.description!, /Gaps are shown without connecting prices/);
 });
+
+test("cache-adjusted evidence times leave chart geometry and real gaps unchanged", () => {
+  const series = history([2, 3, 5, 6, 7], [5, 6, 10, 7, 8], 2, 7);
+  const shifted = {
+    ...series,
+    points: series.points.map((point, index) => ({
+      ...point, at: point.at - (index % 2 ? 1.1 * hour : 0), timeBasis: "cache_age" as const,
+    })),
+  };
+  const original = renderMarketChart(series, "UTC", 0x55aadd)!;
+  const cached = renderMarketChart(shifted, "UTC", 0x55aadd)!;
+  assert.deepEqual(cached.bytes, original.bytes);
+});

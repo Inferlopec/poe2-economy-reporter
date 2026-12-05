@@ -25,7 +25,7 @@ Alerts and calibration use the canonical quotes in the table. Daily `Currency Ex
 - Freshness: effective evidence age `≤ market.max_age_hours` (default `2`, inclusive). A stale or unavailable source poll blocks current calculations for that source. An item omitted from a healthy latest snapshot keeps its last-known value with `Unavailable` status.
 - Change formula: `100 × (current - ref) / ref` using unrounded finite positive `ref`. Valid equal baseline returns `0%`; missing baseline returns `N/A`.
 - Reference lookup (`6h`, `24h`, `7d`): search changed observations and valid unchanged checks within inclusive **±1 hour** of target relative to current effective timestamp, strictly predating the current point. Pick closest valid conversion (distance tie → earlier effective timestamp). Indexed query includes 1 prior acquisition bucket. Historical validity is judged at its own fetch time.
-- History (`24h` | `7d` | `30d` | `league`): returns quoted points (flagged when representing an unchanged validation), inclusive UTC hour span, compressed empty-hour gaps, 7d min/max over valid priced evidence, and coverage span. Manual reads ignore Daily eligibility filters.
+- History (`24h` | `7d` | `30d` | `league`): bounds, chart positions, and gaps use inclusive UTC collection hours. A changed sample occupies its stored observation hour. A valid unchanged check occupies its own poll hour. Coverage reports actual evidence timestamps, and min/max use valid priced points. Manual reads ignore Daily eligibility filters.
 
 ## Daily Eligibility & Market Impact Score
 

@@ -131,13 +131,18 @@ export interface PriceHistory {
   max: number | null;
 }
 
+export function historyPointHour(point: PricePoint): number {
+  // validatedHistory admits unchanged evidence only in the hour of its poll.
+  return point.timeBasis === "revalidated" ? marketHour(point.at) : point.observation.hour;
+}
+
 export function summarizeHistory(
   points: Iterable<PricePoint>, quote: PriceQuote, fromHour: number, toHour: number,
 ): PriceHistory {
-  const chartHour = (p: PricePoint) => marketHour(p.at);
-  const history = [...points].filter((p) =>
-    p.quote === quote && positive(p.price) && chartHour(p) >= fromHour && chartHour(p) <= toHour,
-  ).sort((a, b) => a.at - b.at || a.observation.hour - b.observation.hour);
+  const history = [...points].filter((p) => {
+    const hour = historyPointHour(p);
+    return p.quote === quote && positive(p.price) && hour >= fromHour && hour <= toHour;
+  }).sort((a, b) => historyPointHour(a) - historyPointHour(b) || a.at - b.at);
   const first = history[0];
   if (first && history.some((p) => !sameSeries(first, p)))
     throw Error("Cannot combine incompatible price series");
@@ -145,7 +150,7 @@ export function summarizeHistory(
   let nextHour = fromHour;
   let min = Infinity, max = -Infinity, firstAt = Infinity, lastAt = -Infinity;
   for (const point of history) {
-    const hour = chartHour(point);
+    const hour = historyPointHour(point);
     if (hour > nextHour) gaps.push({ fromHour: nextHour, toHour: hour - 1 });
     nextHour = hour + 1;
     min = Math.min(min, point.price);

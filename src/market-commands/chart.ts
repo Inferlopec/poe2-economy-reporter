@@ -1,8 +1,8 @@
 import { marketDataAttribution } from "../market-data/attribution.js";
 import { deflateSync } from "node:zlib";
 import { HOUR } from "../shared.js";
-import { marketHour } from "../market-data/model.js";
 import { formatAmount, formatTime } from "../market-analytics/display.js";
+import { historyPointHour } from "../market-analytics/prices.js";
 import type { PriceHistory } from "../market-analytics/prices.js";
 import type { PngAttachment } from "../fluxer/message.js";
 import { chartGlyphs } from "./chart-font.js";
@@ -303,10 +303,13 @@ export function renderMarketChart(
   const valid = history.points.filter((point) => point.quote === history.quote &&
     Number.isFinite(point.at) && point.at >= 0 && point.at <= 8.64e15 &&
     Number.isFinite(point.price) && point.price > 0)
-    .sort((a, b) => a.at - b.at || a.observation.hour - b.observation.hour);
+    .map(point => ({ at: point.at, hour: historyPointHour(point), price: point.price, timeBasis: point.timeBasis }))
+    .filter(({ hour }) => Number.isSafeInteger(hour) && hour >= 0 && hour * HOUR <= 8.64e15)
+    .sort((a, b) => a.hour - b.hour || a.at - b.at);
   if (valid.length < 2) return null;
   if (!Number.isInteger(color) || color < 0 || color > 0xffffff) throw Error("Invalid chart accent color");
-  const firstAt = valid[0]!.at, lastAt = valid[valid.length - 1]!.at;
+  const firstHour = valid[0]!.hour;
+  const firstAt = firstHour * HOUR, lastAt = valid[valid.length - 1]!.hour * HOUR;
   if (lastAt <= firstAt) return null;
 
   const tickDate = new Intl.DateTimeFormat("en-GB", {
@@ -317,8 +320,11 @@ export function renderMarketChart(
   });
 
   let dataMin = Infinity, dataMax = -Infinity;
+  let firstObservedAt = Infinity, lastObservedAt = -Infinity;
   let minPt = valid[0]!, maxPt = valid[0]!;
   for (const point of valid) {
+    firstObservedAt = Math.min(firstObservedAt, point.at);
+    lastObservedAt = Math.max(lastObservedAt, point.at);
     if (point.price < dataMin) { dataMin = point.price; minPt = point; }
     if (point.price > dataMax) { dataMax = point.price; maxPt = point; }
   }
@@ -374,7 +380,8 @@ export function renderMarketChart(
   // Merge missing hours at pixel resolution so even a heavily gapped series draws in bounded time.
   const gapEdges = new Float64Array(plotWidth + 2);
   for (const gap of history.gaps) {
-    const start = Math.max(firstAt, gap.fromHour * HOUR), end = Math.min(lastAt, (gap.toHour + 1) * HOUR);
+    const start = Math.max(firstAt, (gap.fromHour - 0.5) * HOUR);
+    const end = Math.min(lastAt, (gap.toHour + 0.5) * HOUR);
     if (end <= start) continue;
     const left = Math.max(0, Math.round(xOf(start)) - plotLeft);
     const right = Math.min(plotWidth, Math.round(xOf(end)) - plotLeft);
@@ -442,12 +449,11 @@ export function renderMarketChart(
 
   // Segment points by contiguous hours (never bridge across gaps).
   let segment = 0;
-  let previousHour = marketHour(firstAt);
-  const rawPoints = valid.map(({ at, price }) => {
-    const hour = marketHour(at);
+  let previousHour = firstHour;
+  const rawPoints = valid.map(({ hour, price }) => {
     if (hour > previousHour + 1) segment++;
     previousHour = hour;
-    return { at, price, segment };
+    return { at: hour * HOUR, price, segment };
   });
   const sampled = aggregate(rawPoints, MAX_RENDER_POINTS);
   const polylines: { x: number; y: number }[][] = [];
@@ -487,7 +493,7 @@ export function renderMarketChart(
   }
 
   // Latest price subtle horizontal guide (skipping gaps) + marker dot
-  const nowX = xOf(latest.at);
+  const nowX = xOf(latest.hour * HOUR);
   const nowY = Math.round(yOf(latest.price));
   raster.dashedHLine(plotLeft, plotRight, nowY, accent, 3, 4, 0.45, isGapX);
   raster.aaDot(nowX, nowY, 5.0, colors.background);
@@ -517,7 +523,7 @@ export function renderMarketChart(
 
   // High / Low markers when series is not flat
   if (dataMax > dataMin) {
-    const hx = xOf(maxPt.at);
+    const hx = xOf(maxPt.hour * HOUR);
     const hy = yOf(maxPt.price);
     raster.aaDot(hx, hy, 4.0, colors.background);
     raster.aaDot(hx, hy, 2.7, colors.rise);
@@ -525,7 +531,7 @@ export function renderMarketChart(
     const hiTextY = hy - 8 >= plotTop + 18 ? hy - 8 : hy + 21;
     raster.text(`H ${compactPrice(maxPt.price)}`, hx, hiTextY, colors.rise, hiAlign);
 
-    const lx = xOf(minPt.at);
+    const lx = xOf(minPt.hour * HOUR);
     const ly = yOf(minPt.price);
     raster.aaDot(lx, ly, 4.0, colors.background);
     raster.aaDot(lx, ly, 2.7, colors.fall);
@@ -534,7 +540,7 @@ export function renderMarketChart(
     raster.text(`L ${compactPrice(minPt.price)}`, lx, loTextY, colors.fall, loAlign);
   }
 
-  const coverage = `${formatTime(firstAt, timezone)} to ${formatTime(lastAt, timezone)}`;
+  const coverage = `${formatTime(firstObservedAt, timezone)} to ${formatTime(lastObservedAt, timezone)}`;
   const validations = valid.filter(({ timeBasis }) => timeBasis === "revalidated").length;
   const evidence = `${valid.length - validations} observations` +
     (validations ? ` and ${validations} unchanged checks` : "");

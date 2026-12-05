@@ -9,7 +9,7 @@ import { coreCurrencies, dailyGroupsForSource } from "../market-data/taxonomy.js
 import { resolveDisplayQuote } from "./display.js";
 import { movementGroups } from "./config.js";
 import type { AnalyticsConfig, MovementGroup } from "./config.js";
-import { point, referenceChange, referenceToleranceMs, summarizeHistory, valueObservation } from "./prices.js";
+import { historyPointHour, point, referenceChange, referenceToleranceMs, summarizeHistory, valueObservation } from "./prices.js";
 import type { PriceChange, PriceHistory, PricePoint, ValuedObservation } from "./prices.js";
 import { eligibility, eligibleActivity, rankBossFragments, rankDailyMovers } from "./ranking.js";
 import type { BossFragment, Movement, MovementRanking } from "./ranking.js";
@@ -229,14 +229,12 @@ class AnalyticsRead {
     if (period === "league") {
       const points = [...this.points(key, quote, 0, toHour)];
       // Current-league history begins with the oldest priced observation available to this item.
-      const from = points.reduce((earliest, p) => Math.min(earliest, marketHour(p.at)), toHour);
+      const from = points.reduce((earliest, p) => Math.min(earliest, historyPointHour(p)), toHour);
       return summarizeHistory(points, quote, from, toHour);
     }
     const fromAt = Math.max(0, this.now - periods[period] * HOUR);
     const fromHour = marketHour(fromAt);
-    const points = [...this.points(key, quote, Math.max(0, fromHour - 1), toHour)]
-      .filter(({ at }) => at >= fromAt);
-    return summarizeHistory(points, quote, fromHour, toHour);
+    return summarizeHistory(this.points(key, quote, fromHour, toHour), quote, fromHour, toHour);
   }
 
   comparisons(value: ValuedObservation | null, quote: PriceQuote): Comparisons {
