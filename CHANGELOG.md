@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0-rc.4
+
+- Auto-select Ex or Div for displayed market prices, changes, and charts. Historical conversions use each observation's own rates. Price alerts still evaluate their canonical quotes.
+- Refresh the Daily, Market, Chase, and Alerts layouts and compact PNG charts.
+- Fix false gaps in hourly charts when a cache-adjusted observation timestamp falls in another hour. Valid unchanged checks still contribute evidence in their own collection hour.
+- Store both available Chase baseline quotes. Replace or remove the previous PNG when the selected chart currency changes.
+
+### Upgrade from 0.4.0-rc.3
+
+Back up the stopped reporter's data volume before opening it with RC4. SQLite upgrades from v9 to v10 and retains the Chase watchlist and card links. Existing Chase baselines restart with the first available fresh price. Restore the v9 backup to roll back to RC3. See the [installation guide](docs/INSTALLATION.md).
+
 ## 0.4.0-rc.3
 
 - Add `calibration-report [--days <N>]` read-only CLI diagnostic output (JSON) with confirmed-alert outcomes, 6h and 24h threshold simulations, Daily near-miss metrics, Boss Fragment shortlist stability, and source collection health. The 6h simulation reports when cooldown timing comes from delivery evidence and when it is estimated.

@@ -1,7 +1,7 @@
 name: poe2-market-data
 services:
   market:
-    image: ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.3
+    image: ghcr.io/inferlopec/poe2-economy-reporter:0.4.0-rc.4
     platform: linux/amd64
     command: ["collect"]
     restart: unless-stopped

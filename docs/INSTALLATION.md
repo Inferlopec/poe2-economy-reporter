@@ -10,12 +10,12 @@ This guide covers deploying PoE2 Economy Reporter with Docker Compose using the 
 
 ## Download the deployment files
 
-Create an empty directory and download the tagged files for `v0.4.0-rc.3`:
+Create an empty directory and download the tagged files for `v0.4.0-rc.4`:
 
 ```sh
 mkdir poe2-economy-reporter
 cd poe2-economy-reporter
-VERSION=v0.4.0-rc.3
+VERSION=v0.4.0-rc.4
 BASE="https://raw.githubusercontent.com/Inferlopec/poe2-economy-reporter/${VERSION}"
 curl -fSLo compose.yaml "$BASE/compose.yaml"
 curl -fSLo .env.example "$BASE/.env.example"
@@ -141,9 +141,9 @@ Stop RC2 and take a complete backup before starting RC3. The first writable open
 
 Earlier `0.4.0-rc.1` upgrade notes are in [CHANGELOG.md](../CHANGELOG.md). Prior Gryt/webhook deployments are a fresh replacement install with a dedicated volume and no automatic state migration.
 
-### Upgrading from schema v9
+### Upgrade from 0.4.0-rc.3
 
-Before starting a build that uses schema v10, stop the reporter and back up the data volume. The first writable open upgrades the database in a transaction. The Chase watchlist keeps its cards and starts each existing baseline again from fresh market data. RC3 rejects a v10 database. To return to RC3, restore the pre-upgrade v9 backup into an empty data volume.
+Before starting RC4, stop RC3 and back up the data volume. The first writable open upgrades the database in a transaction. The Chase watchlist keeps its cards and starts each existing baseline again from fresh market data. RC3 rejects a v10 database. To return to RC3, restore the pre-upgrade v9 backup into an empty data volume.
 
 ## Source development and standalone collection
 

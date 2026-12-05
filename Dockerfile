@@ -7,7 +7,7 @@ COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
-ARG VERSION=0.4.0-rc.3
+ARG VERSION=0.4.0-rc.4
 LABEL org.opencontainers.image.version=$VERSION \
       org.opencontainers.image.source="https://github.com/Inferlopec/poe2-economy-reporter"
 ENV NODE_ENV=production DATA_DIR=/app/data
