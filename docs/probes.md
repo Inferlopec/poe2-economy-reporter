@@ -8,10 +8,12 @@ Build first (`npm run build`). For live runs, supply `FLUXER_API_URL`, `FLUXER_G
 
 | Script | Purpose & flags | Channel requirements |
 | --- | --- | --- |
-| `scripts/fluxer-smoke.mjs` | Gateway, REST, embed budget, pin, nonce, `!poe help`. `--check` validates configuration offline. `--rest-only` skips the Gateway session and command probe. In the default run, send `!poe help` from a human account when `awaiting_help` appears. | Match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_MARKET_CHANNEL_ID`. |
+| `scripts/fluxer-smoke.mjs` | Gateway connection, REST, embed budget, pin, immediate nonce deduplication, and `!poe help` reply. `--check` validates configuration offline. `--rest-only` skips the Gateway session and command probe. In the default run, send `!poe help` from a human account when `awaiting_help` appears. | Match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_MARKET_CHANNEL_ID`. |
 | `scripts/fluxer-daily-smoke.mjs` | Synthetic 57-row Daily report across three messages (`--keep`). | Match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_MARKET_CHANNEL_ID`. |
 | `scripts/fluxer-market-smoke.mjs` | Synthetic Market history card and 800×240 PNG (`--keep` or `--render-only`). | For live runs, match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_MARKET_CHANNEL_ID`. `--render-only` requires no Fluxer configuration and prints the local PNG path. |
 | `scripts/fluxer-chase-smoke.mjs` | Pinned Chase index, card, PNG replacement and quote-switch removal, and outage status (`--keep`). | Match `FLUXER_TEST_CHANNEL_ID` to `FLUXER_CHASE_CHANNEL_ID`. |
+
+For live command cleanup, use a test reporter with command cleanup enabled and verify that the reply remains visible after the command returns `404 UNKNOWN_MESSAGE`. For Gateway Resume, close only the test reporter's WebSocket with code `4000` and look for `resumed` after reconnecting. Before setting `FLUXER_NONCE_VERIFIED_VERSION` for a new build, repeat a test send with the same nonce in the same channel at the retry limit documented in [fluxer-lifecycle.md](domain/fluxer-lifecycle.md) and verify that it returns the original message ID without a duplicate.
 
 Example invocation:
 
