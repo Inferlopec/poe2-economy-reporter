@@ -1,5 +1,7 @@
 import { HOUR } from "../shared.js";
 
+export const standardFirstDiscovery = "First league is ineligible for trade collection: Standard";
+
 export const exchange = [
   "Currency",
   "Fragments",

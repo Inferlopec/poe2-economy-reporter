@@ -2,7 +2,7 @@ import { HOUR } from "../shared.js";
 import type {
   CurrentLeague, HealthStatus, MarketSource, ResponseMetadata, SourceHealth,
 } from "./model.js";
-import { marketHour, marketSources } from "./model.js";
+import { marketHour, marketSources, standardFirstDiscovery } from "./model.js";
 import { overviewFingerprint, SourceError } from "./provider.js";
 import type { PoeNinja, ProviderResponse } from "./provider.js";
 import { CollectionWindowClosed, ProviderPaused, requestSpacingEnds } from "./request-policy.js";
@@ -145,6 +145,7 @@ export class MarketCollector {
 
     const selected = result.value;
     const health = poll("leagues", "discovery", hour, this.clock(), previous, result.update);
+    if (health.error === standardFirstDiscovery) health.etag = null;
     const startAt = selected ? this.starts.get(selected.id) ?? null : null;
     const league = this.store.recordDiscovery(known, selected, startAt, health);
     this.reportHealth(health, previous, league);

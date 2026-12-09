@@ -420,6 +420,7 @@ export class MarketAnalytics {
     const config = this.config.analytics;
     return this.read(now, (read) => {
       const warmup = currentLeagueWarmup(read.league, now, config);
+      if (this.store.isBetweenLeagues(now)) return { league: read.league, warmup, observations: [] };
       const phaseStart = warmupPhaseStart(read.league, warmup, config);
       const catalog = new Map(this.store.catalog(read.league).map((item) => [item.key, item]));
       const observations: AlertObservation[] = [];

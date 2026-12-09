@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { positive, record } from "../shared.js";
 import { VERSION } from "../version.js";
 import { responseAgeMs } from "./evidence.js";
+import { standardFirstDiscovery } from "./model.js";
 import type {
   League, MarketItem, MarketLine, MarketOverview, MarketSource, ResponseMetadata,
 } from "./model.js";
@@ -40,6 +41,8 @@ export function validateLeagueList(raw: unknown): League {
     return { id, name };
   });
   const [first] = leagues as [League, ...League[]];
+  if ([first.id, first.name].some(value => value.toLowerCase() === "standard"))
+    throw new SourceError(standardFirstDiscovery);
   const ineligible = /\b(?:standard|hardcore|hc|ssf|solo[ -]self[ -]found|ruthless|private)\b/i;
   if (ineligible.test(first.id) || ineligible.test(first.name))
     throw Error("First league is ineligible for trade collection");

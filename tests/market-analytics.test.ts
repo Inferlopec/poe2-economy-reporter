@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { HOUR } from "../dist/shared.js";
 import { marketConfig } from "../dist/market-data/config.js";
-import { normalizeOverview } from "../dist/market-data/provider.js";
+import { standardFirstDiscovery } from "../dist/market-data/model.js";
+import { normalizeOverview, validateLeagueList } from "../dist/market-data/provider.js";
 import { MarketStore } from "../dist/market-data/store.js";
 import { coreCurrencies, publicationGroup } from "../dist/market-data/taxonomy.js";
 import { change, point, referenceChange, summarizeHistory, valueObservation } from "../dist/market-analytics/prices.js";
@@ -71,6 +72,34 @@ function save(store, league, source, time, rows, overrides = {}) {
   const { primary = "divine", rates = { divine: 1, exalted: 400 }, poll = {} } = overrides;
   store.recordOverview(league, health(source.type, source.family, time, poll), { source, lines, primary, rates });
 }
+
+test("Standard first pauses alerts across discovery failures while market reads continue", async t => {
+  const { store, league, market } = await storeFor(t);
+  const standard = { id: "Standard", name: "Standard" };
+  assert.throws(() => validateLeagueList([standard, league]), { message: standardFirstDiscovery });
+  assert.throws(() => validateLeagueList([standard, standard]), /Ambiguous league list/);
+
+  const recordDiscovery = (time, error) => store.recordDiscovery(league, null, null,
+    health("leagues", "discovery", time, { status: "unavailable", error }));
+  recordDiscovery(at(-2), "Provider connection failed");
+  save(store, league, runes, at(-2), [["one", 2, 100]]);
+  assert.equal(market.alertSnapshot(at(-2)).observations.length, 1);
+
+  recordDiscovery(at(-1), standardFirstDiscovery);
+  recordDiscovery(now, "Provider connection failed");
+  save(store, league, runes, now, [["one", 3, 100]]);
+  assert.equal(store.currentLeague().generation, league.generation);
+  assert.equal(market.alertSnapshot(now).observations.length, 0);
+  assert.equal(market.item(item(runes, "one").key, now).current.divine, 3);
+  assert.equal(market.daily(now).sourceFreshness.find(({ source }) => source.type === "Runes").status, "fresh");
+
+  const next = store.recordDiscovery(league, { id: "Next", name: "Next" }, null,
+    health("leagues", "discovery", at(1)));
+  save(store, next, runes, at(1), [["one", 3, 100]]);
+  assert.equal(next.generation, league.generation + 1);
+  assert.equal(store.isBetweenLeagues(at(1)), false);
+  assert.equal(market.alertSnapshot(at(1)).observations.length, 1);
+});
 
 test("valuations preserve each snapshot's quotes, currency activity and time provenance", () => {
   const raw = observation(now, 400, { priceUnit: "exalted", activityUnit: "exalted", activity: 40,

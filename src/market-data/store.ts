@@ -8,7 +8,7 @@ import { deliverySchema, DeliveryJournal } from "../fluxer/journal.js";
 import type { RetentionConfig } from "../fluxer/retention-config.js";
 import { HOUR, positive } from "../shared.js";
 import { observationTime, sampleFreshnessAt, unchangedEvidenceAt } from "./evidence.js";
-import { marketHour } from "./model.js";
+import { marketHour, standardFirstDiscovery } from "./model.js";
 import type {
   ActivityKind, CurrentLeague, League, MarketItem, MarketOverview, MarketSource, SourceHealth,
 } from "./model.js";
@@ -384,6 +384,16 @@ export class MarketStore implements ProviderRequestJournal {
       : this.db.prepare(`SELECT * FROM polls WHERE endpoint = ? AND family = ? AND checkedAt <= ?
         ORDER BY hour DESC LIMIT 1`).get(endpoint, family, asOf);
     return (row as unknown as SourceHealth | undefined) ?? null;
+  }
+
+  isBetweenLeagues(asOf: number): boolean {
+    const discovery = this.db.prepare(`
+      SELECT error FROM polls
+      WHERE endpoint = 'leagues' AND family = 'discovery' AND checkedAt <= ?
+        AND (status IN ('changed', 'unchanged') OR error = ?)
+      ORDER BY hour DESC LIMIT 1
+    `).get(asOf, standardFirstDiscovery);
+    return discovery?.error === standardFirstDiscovery;
   }
 
   // Consumers materialize their result inside one SQLite read snapshot across a league rollover.

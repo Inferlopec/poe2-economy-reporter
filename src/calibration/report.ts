@@ -1168,6 +1168,7 @@ export function buildCalibrationReport(
       const completedAt = completedByHour.get(hour);
       if (trackedFromHour !== null && hour >= trackedFromHour && completedAt === undefined) continue;
       const tickAt = completedAt ?? Math.max(hourTickAt.get(hour) ?? 0, maxFetchedAtInChanged);
+      if (store.isBetweenLeagues(tickAt)) continue;
       const warmup = leagueWarmup(
         league.id,
         { leagueId: league.id, at: league.selectedAt },

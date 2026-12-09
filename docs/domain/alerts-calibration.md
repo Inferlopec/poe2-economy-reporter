@@ -20,6 +20,7 @@ Evaluates **6-hour** changes in both directions, 24/7, with no mentions or quiet
 - Evaluate at **full hourly collection-cycle completion** using latest source snapshot and health.
 - **Confirmation:** 2 consecutive adjacent collection hours with independent fresh qualifying observations (same item, direction, Warmup phase; strictly increasing effective observation times; both ends of each 6h comparison inside current phase).
 - Failed, skipped, stale, or unchanged checks cannot independently qualify/confirm (valid unchanged points still act as 6h historical baselines). Nonqualifying, invalid, or opposite-direction observations reset pending confirmation.
+- A fresh, validated discovery response with `Standard` first pauses live price alerts and alert replay until eligible discovery succeeds. The latest definitive discovery is persisted, so failed requests and restarts preserve the pause. Collection, Daily and Chase continue using the retained league.
 
 ## League Warmup
 
