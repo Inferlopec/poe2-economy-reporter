@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- Replace the Gryt webhook setup with a Fluxer bot, hourly poe.ninja collection, and persistent SQLite. Existing Gryt installations require a fresh Fluxer setup with a dedicated data volume.
+- Publish scheduled Daily market reports, provide variant-aware `!poe` price and history commands, and maintain a shared Chase watchlist with pinned cards and charts.
+- Select Ex or Div for display and use observation-time rates for historical comparisons. Keep chart gaps tied to collection hours and preserve genuine gaps.
+- Confirm six-hour price alerts with independent observations. Pause alerts when verified league discovery returns Standard first and resume after eligible discovery. Daily and Chase continue using the retained league between leagues.
+- Add league rollover, Warmup, provider cooldown diagnostics, and the read-only `calibration-report` command.
+- Default Daily, Alerts, and Market reply retention to 24 hours. Active Chase projections and the Market welcome stay pinned or available according to their existing lifecycle.
+
+### Upgrade
+
+RC4 already uses SQLite v10. Keep the existing data volume and configuration when updating to 0.4.0. If upgrading from RC3, back up the stopped reporter's v9 volume first. The migration preserves market history, Chase membership, and card links. Existing Chase baselines restart with the first available fresh price. Restore the v9 backup to roll back to RC3. See the [installation guide](docs/INSTALLATION.md).
+
 ## 0.4.0-rc.4
 
 - Auto-select Ex or Div for displayed market prices, changes, and charts. Historical conversions use each observation's own rates. Price alerts still evaluate their canonical quotes.
