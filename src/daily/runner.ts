@@ -22,6 +22,7 @@ export class DailyRunner {
     private readonly connect: (signal: AbortSignal) => Promise<OwnedMessages>,
     private readonly log: FluxerLog,
     private readonly clock = Date.now,
+    private readonly isBetweenLeagues: (now: number) => boolean = () => false,
   ) {
     this.schedule = new DailySchedule(config);
   }
@@ -40,7 +41,8 @@ export class DailyRunner {
     const now = this.clock();
     const slot = this.schedule.current(now);
     let run = this.store.latest();
-    if ((!run || run.day < slot.day) && now >= slot.scheduledAt && now < slot.eligibleUntil) {
+    if ((!run || run.day < slot.day) && now >= slot.scheduledAt && now < slot.eligibleUntil
+      && !this.isBetweenLeagues(now)) {
       const parts = this.build(now);
       if (this.store.capture(slot, this.target, now, parts)) {
         this.log({component: "daily", status: "captured", day: slot.day, parts: parts.length,
@@ -68,17 +70,22 @@ export class DailyRunner {
       if (!signal.aborted) this.transportError(error, "reconcile", day);
     }
 
-    if (signal.aborted || payload === null || day !== slot.day || now < scheduledAt || this.clock() >= eligibleUntil)
+    if (signal.aborted || payload === null || day !== slot.day || now < scheduledAt)
       return;
+    const canPublish = () => {
+      const currentTime = this.clock();
+      return currentTime < eligibleUntil && !this.isBetweenLeagues(currentTime) && this.store.active(day);
+    };
+    if (!canPublish()) return;
     if (run.bot === null ? !this.store.bindBot(day, owned.bot) : run.bot !== owned.bot) return;
     const parts = JSON.parse(payload) as Message[];
     for (const [index, part] of parts.entries()) {
-      if (signal.aborted || this.clock() >= eligibleUntil || !this.store.active(day)) break;
+      if (signal.aborted || !canPublish()) break;
       const key = `daily/${day}/${index + 1}`;
       const state = owned.get(key)?.state;
       if (state === "sent" || state === "deleted") continue;
       try {
-        const row = await owned.send(key, part, eligibleUntil, signal, () => this.store.active(day));
+        const row = await owned.send(key, part, eligibleUntil, signal, canPublish);
         if (row.state === "sent") this.log({component: "daily", status: "sent", day, channel,
           part: index + 1, message: row.message});
       } catch (error) {

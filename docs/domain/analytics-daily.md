@@ -50,6 +50,7 @@ All applicable filters are AND conditions with 1-epsilon decimal tolerance. Mini
 ## Daily Schedule, Layout & Status Conventions
 
 - **Schedule (`src/daily/`):** once per local calendar day at `daily.time` (default `09:00`, `Europe/Riga`, DST-aware). Polls every 30s; catch-up `daily.catch_up_minutes` (default `180`, ends by local midnight). Persist local date, destination, and rendered parts in SQLite before delivery.
+- **Between leagues:** Daily skips report capture and new sends during the [discovery pause](alerts-calibration.md). After eligible discovery, publication follows the existing catch-up window and rollover rules.
 - **Layout:** 3 thematic messages (≤57 positions at defaults), 7 native embeds; split oversized themes sequentially without dropping rows:
   1. `Currency Overview`: Currency Exchange + Currency Movers (max 12)
   2. `Crafting & Upgrades`: Socketables + Crafting Currency + Lineage Supports (max 30)

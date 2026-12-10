@@ -168,7 +168,7 @@ export async function marketCommand(
         ? new DailyRunner(store.daily, config.daily, {instance: fluxer.apiURL, guild: fluxer.guild, channel},
           now => buildDailyReport(analytics.daily(now), now, config.daily),
           async signal => new OwnedMessages(store.delivery, rest, await rest.botId(signal), fluxer.guild, channel,
-            fluxer.nonceVersion ?? null), log)
+            fluxer.nonceVersion ?? null), log, Date.now, now => store.isBetweenLeagues(now))
         : null;
       const alerts = fluxer && rest && alertsDestination
         ? new AlertRunner(store, analytics, config, {instance: fluxer.apiURL, guild: fluxer.guild, channel: alertsDestination},

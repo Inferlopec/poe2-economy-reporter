@@ -11,7 +11,7 @@ import { dailyChannel } from "../dist/fluxer/config.js";
 import { OwnedMessages } from "../dist/fluxer/delivery.js";
 import { FluxerRest, FluxerError } from "../dist/fluxer/rest.js";
 import { marketConfig } from "../dist/market-data/config.js";
-import { marketHour } from "../dist/market-data/model.js";
+import { marketHour, standardFirstDiscovery } from "../dist/market-data/model.js";
 import { MarketStore } from "../dist/market-data/store.js";
 
 const target = {instance: "https://fluxer.example/api", guild: "100", channel: "101"};
@@ -224,6 +224,54 @@ function selectLeague(store: MarketStore, id: string, at: number) {
     etag: null, httpDate: null, cacheAgeSeconds: null, nextRequestAt: null, error: null,
   });
 }
+
+function rejectDiscovery(store: MarketStore, at: number, error: string) {
+  store.recordDiscovery(store.currentLeague(), null, null, {
+    endpoint: "leagues", family: "discovery", hour: marketHour(at), checkedAt: at,
+    lastSuccessAt: null, lastChangedAt: null, status: "unavailable", fingerprint: null,
+    etag: null, httpDate: null, cacheAgeSeconds: null, nextRequestAt: null, error,
+  });
+}
+
+test("Daily waits through Standard and discovery failure, then catches up on the new league", async () => {
+  const store = new MarketStore(":memory:");
+  try {
+    let now = start;
+    const clock = () => now;
+    selectLeague(store, "old", start - 120 * minute);
+    rejectDiscovery(store, start - 60 * minute, standardFirstDiscovery);
+    rejectDiscovery(store, start, "Provider connection failed");
+    const {own, posts} = transport(clock);
+    const runner = new DailyRunner(store.daily, config, target, () => {
+      assert.equal(store.currentLeague()?.id, "new");
+      return messages;
+    }, async () => own(store), () => {}, clock, at => store.isBetweenLeagues(at));
+    await runner.tick(signal);
+    assert.equal(store.daily.latest(), null);
+    assert.deepEqual(posts, []);
+
+    now += 60 * minute;
+    selectLeague(store, "new", now);
+    await runner.tick(signal);
+    assert.equal(store.daily.latest()?.capturedAt, now);
+    assert.equal(posts.length, 3);
+  } finally { store.close(); }
+});
+
+test("Standard during Daily publication blocks the remaining parts", async () => {
+  const store = new MarketStore(":memory:");
+  try {
+    selectLeague(store, "old", start - 60 * minute);
+    const {own, mock, posts} = transport(() => start);
+    mock.onPost = () => { rejectDiscovery(store, start, standardFirstDiscovery); };
+    const runner = new DailyRunner(store.daily, config, target, () => messages,
+      async () => own(store), () => {}, () => start, at => store.isBetweenLeagues(at));
+    await runner.tick(signal);
+    await runner.tick(signal);
+    assert.deepEqual(posts, ["Currency Overview"]);
+    assert.equal(store.daily.latest()?.day, date);
+  } finally { store.close(); }
+});
 
 test("rollover during publication cancels the unsent parts and preserves ownership and the day", async () => {
   const store = new MarketStore(":memory:");

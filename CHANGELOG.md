@@ -5,7 +5,7 @@
 - Replace the Gryt webhook setup with a Fluxer bot, hourly poe.ninja collection, and persistent SQLite. Existing Gryt installations require a fresh Fluxer setup with a dedicated data volume.
 - Publish scheduled Daily market reports, provide variant-aware `!poe` price and history commands, and maintain a shared Chase watchlist with pinned cards and charts.
 - Select Ex or Div for display and use observation-time rates for historical comparisons. Keep chart gaps tied to collection hours and preserve genuine gaps.
-- Confirm six-hour price alerts with independent observations. Pause alerts when verified league discovery returns Standard first and resume after eligible discovery. Daily and Chase continue using the retained league between leagues.
+- Confirm six-hour price alerts with independent observations. Pause alerts and Daily reports when verified league discovery returns Standard first and resume after eligible discovery. Chase and market collection continue using the retained league.
 - Add league rollover, Warmup, provider cooldown diagnostics, and the read-only `calibration-report` command.
 - Default Daily, Alerts, and Market reply retention to 24 hours. Active Chase projections and the Market welcome stay pinned or available according to their existing lifecycle.
 
