@@ -13,6 +13,8 @@ import { change, point, referenceChange, summarizeHistory, valueObservation } fr
 import { alertThresholdExceedance, compareAlertPriority, midranks, rankDailyMovers, rankEligibleMovements } from "../dist/market-analytics/ranking.js";
 import { currentLeagueWarmup, MarketAnalytics } from "../dist/market-analytics/service.js";
 import { leagueWarmup } from "../dist/market-analytics/warmup.js";
+import { marketCategory } from "../dist/market-commands/categories.js";
+import { searchMarketItems } from "../dist/market-commands/search.js";
 
 const now = Date.UTC(2026, 10, 30, 14);
 const at = (h) => now + h * HOUR;
@@ -72,6 +74,25 @@ function save(store, league, source, time, rows, overrides = {}) {
   const { primary = "divine", rates = { divine: 1, exalted: 400 }, poll = {} } = overrides;
   store.recordOverview(league, health(source.type, source.family, time, poll), { source, lines, primary, rates });
 }
+
+test("Forgemarks and Bloodmarks share the Crafting Currency rankings and preserve existing history", async (t) => {
+  const { store, league, market } = await storeFor(t);
+  const source = { type: "Forgemarks", family: "exchange" };
+  const data = JSON.parse(await readFile(new URL("./fixtures/Forgemarks.json", import.meta.url), "utf8"));
+  const ids = ["bloodvial-of-komaki", "crimson-iron"];
+
+  assert.ok(market.daily(at(-25)).groupStatus.crafting.unavailableSources.includes(source.type));
+  save(store, league, source, at(-24), [["crimson-iron", 0.25, 300, null], ["bloodvial-of-komaki", 1, 500, null]]);
+  store.recordOverview(league, health(source.type, source.family, now), normalizeOverview(data, source));
+
+  const daily = market.daily(now);
+  assert.ok(daily.groupStatus.crafting.sources.includes(source.type));
+  assert.deepEqual(daily.movers.crafting.gainers.map(({ item }) => item.sourceId), ids);
+  const craft = marketCategory("craft");
+  assert.deepEqual(market.top(craft.matches, 10, now).entries.map(({ item }) => item.sourceId), ids);
+  assert.equal(searchMarketItems(market.catalog(now).items, "Crimson Iron")[0].group, "crafting");
+  assert.deepEqual(market.alertSnapshot(now).observations.map(({ item }) => item.sourceId).sort(), ids);
+});
 
 test("Standard first pauses alerts across discovery failures while market reads continue", async t => {
   const { store, league, market } = await storeFor(t);

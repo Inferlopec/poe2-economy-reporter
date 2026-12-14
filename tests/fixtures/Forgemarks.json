@@ -1,0 +1,11 @@
+{
+  "core": { "primary": "divine", "rates": { "exalted": 400 } },
+  "lines": [
+    { "id": "crimson-iron", "primaryValue": 0.5, "volumePrimaryValue": 300 },
+    { "id": "bloodvial-of-komaki", "primaryValue": 1.5, "volumePrimaryValue": 500 }
+  ],
+  "items": [
+    { "id": "crimson-iron", "name": "Crimson Iron" },
+    { "id": "bloodvial-of-komaki", "name": "Bloodvial of Komaki" }
+  ]
+}

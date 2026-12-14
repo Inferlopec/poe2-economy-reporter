@@ -21,11 +21,12 @@ Use only the documented public economy endpoints ([poe.ninja API reference](http
 
 ## Coverage & Classification
 
-Verified overview types (2026-11-30 snapshot, not a permanent guarantee):
+Documented overview types for PoE 2 1.0 (2026-12-14):
 
-- **Exchange (14):** `Currency`, `Fragments`, `Runes`, `SoulCores`, `Idols`, `LineageSupportGems`, `Essences`, `Ritual`, `Breach`, `Delirium`, `Abyss`, `Verisium`, `UncutGems`, `Expedition`.
+- **Exchange (15):** `Currency`, `Fragments`, `Runes`, `SoulCores`, `Idols`, `LineageSupportGems`, `Essences`, `Ritual`, `Breach`, `Delirium`, `Abyss`, `Verisium`, `UncutGems`, `Expedition`, `Forgemarks`.
 - **Stash (9):** `UniqueWeapons`, `UniqueArmours`, `UniqueAccessories`, `UniqueFlasks`, `UniqueCharms`, `UniqueJewels`, `UniqueSanctumRelics`, `UniqueTablets`, `PrecursorTablets`.
 - `market.additional_sources.{exchange,stash}` enters the searchable catalog without automatic publication.
+- An existing `Forgemarks` entry in `market.additional_sources.exchange` is accepted and collected once as a built-in source. Previously collected `Forgemarks` rows receive their publication group on the next changed snapshot.
 
 Taxonomy rules (`catalog.ts`, `taxonomy.ts`):
 - Collect the complete catalog except `UncutGems`: collect only the 4 source IDs for level 19–20 Skill and Spirit gems; exclude lower levels from search, history, and Chase.
@@ -33,7 +34,7 @@ Taxonomy rules (`catalog.ts`, `taxonomy.ts`):
   - `Core Currency` (6 fixed IDs)
   - `Currency Movers` (reviewed ordinary orbs, excluding Core Currency)
   - `Socketables` (`Runes`, `SoulCores`, `Idols`)
-  - `Crafting Currency` (Essences, Omens, Catalysts, Liquid Emotions, Abyssal Bones, Verisium/Alloys, Expedition Flux; excludes ordinary orbs)
+  - `Crafting Currency` (Essences, Omens, Catalysts, Liquid Emotions, Abyssal Bones, Verisium/Alloys, Expedition Flux, and all Forgemarks & Bloodmarks; excludes ordinary orbs)
   - `Lineage Supports` (`LineageSupportGems`)
   - `Popular Uniques` (unique stash sources; no fixed list)
   - `Boss Fragments` (verified boss-access items & explicit key components: Crisis, Trialmaster, Simulacrum, Breach, Ritual incl. Head of the King, Abyss, Arbiter, Expedition Triskelions & boss Sagas; reliquary loot keys, generic Logbooks, Sacred Bloom, bulk splinters stay catalog-only)

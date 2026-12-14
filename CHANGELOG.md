@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Track PoE 2 1.0 Forgemarks and Bloodmarks by default and include them in Crafting Currency.
+
 ## 0.4.0
 
 - Replace the Gryt webhook setup with a Fluxer bot, hourly poe.ninja collection, and persistent SQLite. Existing Gryt installations require a fresh Fluxer setup with a dedicated data volume.

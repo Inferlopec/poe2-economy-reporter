@@ -140,6 +140,15 @@ test("M1 config keys league starts exactly and permits new categories in either 
   assert.deepEqual(config.sources.slice(-2), [
     { type: "Future-Exchange", family: "exchange" }, { type: "FutureStash", family: "stash" },
   ]);
+  const defaultSources = marketConfig().sources;
+  assert.deepEqual(defaultSources.filter(({ type }) => type === "Forgemarks"),
+    [{ type: "Forgemarks", family: "exchange" }]);
+  assert.deepEqual(marketConfig({ market: { additional_sources: { exchange: ["Forgemarks"] } } }).sources,
+    defaultSources);
+  assert.throws(() => marketConfig({ market: { additional_sources: { exchange: ["Forgemarks", "forgemarks"] } } }),
+    /Duplicate market category/);
+  assert.throws(() => marketConfig({ market: { additional_sources: { stash: ["Forgemarks"] } } }),
+    /Duplicate market category/);
   for (const invalid of ["2026-02-30T12:00:00Z", "2026-11-24T07:00:00+02:00", "2026-11-24"])
     assert.throws(() => marketConfig({ market: { league_start_by_id: { League: invalid } } }), /UTC/);
   for (const invalid of ["../Currency", "currency", "leagues", "UniqueWeapons"])

@@ -10,12 +10,12 @@ This guide covers deploying PoE2 Economy Reporter with Docker Compose using the 
 
 ## Download the deployment files
 
-Create an empty directory and download the tagged files for `v0.4.0`:
+Create an empty directory and download the tagged files for `v0.4.1`:
 
 ```sh
 mkdir poe2-economy-reporter
 cd poe2-economy-reporter
-VERSION=v0.4.0
+VERSION=v0.4.1
 BASE="https://raw.githubusercontent.com/Inferlopec/poe2-economy-reporter/${VERSION}"
 curl -fSLo compose.yaml "$BASE/compose.yaml"
 curl -fSLo .env.example "$BASE/.env.example"

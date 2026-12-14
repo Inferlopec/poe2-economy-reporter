@@ -11,14 +11,13 @@ const days = Number(process.argv[2] ?? 120);
 const items = Number(process.argv[3] ?? 5000);
 if (!Number.isInteger(days) || days < 1 || days > 365 ||
     !Number.isInteger(items) || items < marketSources.length || items > 10_000)
-  throw Error("Usage: node scripts/benchmark-market.mjs [days: 1–365] [items: 23–10000]");
+  throw Error(`Usage: node scripts/benchmark-market.mjs [days: 1–365] [items: ${marketSources.length}–10000]`);
 
-// Original 2026-11-30 capture row counts, retained only as static workload
-// weights. Benchmark records themselves are generated below and do not replay
-// source observations or depend on captured provider data.
+// Static workload weights from the 2026-11-30 capture, plus Forgemarks from
+// 2026-12-14. Benchmark records are generated below.
 const sourceWeights = {
   Abyss: 15, Breach: 28, Currency: 51, Delirium: 26, Essences: 50,
-  Expedition: 16, Fragments: 25, Idols: 34, LineageSupportGems: 74,
+  Expedition: 16, Forgemarks: 17, Fragments: 25, Idols: 34, LineageSupportGems: 74,
   PrecursorTablets: 23, Ritual: 39, Runes: 122, SoulCores: 47,
   UncutGems: 4, UniqueAccessories: 87, UniqueArmours: 438,
   UniqueCharms: 12, UniqueFlasks: 6, UniqueJewels: 14,

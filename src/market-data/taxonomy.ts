@@ -38,7 +38,7 @@ const dailyGroups = new Map<Source, readonly MarketGroup[]>([
   ["Currency", ["core_currency", "currency_movers"]],
   ["Runes", ["socketables"]], ["SoulCores", ["socketables"]], ["Idols", ["socketables"]],
   ["LineageSupportGems", ["lineage_supports"]],
-  ...["Essences", "Ritual", "Breach", "Delirium", "Abyss", "Verisium", "Expedition"]
+  ...["Essences", "Ritual", "Breach", "Delirium", "Abyss", "Verisium", "Expedition", "Forgemarks"]
     .map((source): [Source, readonly MarketGroup[]] => [source, ["crafting"]]),
 ]);
 
@@ -73,6 +73,7 @@ export function publicationGroup(source: Source, id: string): MarketGroup | null
     case "LineageSupportGems":
       return "lineage_supports";
     case "Essences":
+    case "Forgemarks":
       return "crafting";
     case "Ritual":
     case "Breach":

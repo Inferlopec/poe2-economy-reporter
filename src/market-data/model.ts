@@ -17,6 +17,7 @@ export const exchange = [
   "Verisium",
   "UncutGems",
   "Expedition",
+  "Forgemarks",
 ] as const;
 
 export const stash = [

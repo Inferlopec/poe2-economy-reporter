@@ -44,6 +44,8 @@ export function marketConfig(input: unknown = {}): MarketConfig {
     ["exchange", "stash"]);
   const sources = [...marketSources];
   const types = new Set(["leagues", ...sources.map(({ type }) => type.toLowerCase())]);
+  // A previously configured Exchange category can become a default on upgrade.
+  const promotedExchangeTypes = new Set(["forgemarks"]);
   const families: readonly MarketFamily[] = ["exchange", "stash"];
   for (const family of families) {
     const list = additional[family] === undefined ? [] : additional[family];
@@ -52,8 +54,10 @@ export function marketConfig(input: unknown = {}): MarketConfig {
     for (const type of list) {
       if (typeof type !== "string" || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(type))
         throw Error(`Invalid category type in market.additional_sources.${family}`);
-      if (types.has(type.toLowerCase())) throw Error(`Duplicate market category: ${type}`);
-      types.add(type.toLowerCase());
+      const key = type.toLowerCase();
+      if (family === "exchange" && promotedExchangeTypes.delete(key)) continue;
+      if (types.has(key)) throw Error(`Duplicate market category: ${type}`);
+      types.add(key);
       sources.push({ type, family });
     }
   }
