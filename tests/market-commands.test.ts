@@ -31,11 +31,41 @@ test("Market parses the prefix, publishes help and validates arguments", t => {
   assert.equal(parseMarketCommand("something !poe help"), null);
   assert.equal(parseMarketCommand("!poetry help"), null);
   assert.deepEqual(parseMarketCommand(" !Poe ToP   Soul   Cores "), { command: "top", args: "Soul Cores" });
-  assert.match(run("!poe help")[0].embeds[0].description, /!poe history/);
+  const [help] = run("!poe help")[0].embeds;
+  assert.match(help.description, /!poe history/);
+  const aliases = help.fields.find(field => field.name === "Category aliases").value;
+  assert.deepEqual(aliases.split(" · "), [
+    "currency", "socket / socketables", "rune / runes", "soul core / soul cores / soulcore / soulcores",
+    "idol / idols", "craft / crafting", "forgemarks / bloodmarks", "lineage", "unique / uniques",
+    "boss / fragments (top only)",
+  ]);
+  assert.equal(help.fields.find(field => field.name === "Item aliases").value, "div · ex");
   assert.match(run("!poe history Affordable Rune 14d")[0].content, /Usage/);
   assert.match(run("!poe movers cards")[0].content, /Categories/);
   assert.match(run("!poe movers boss")[0].content, /!poe top boss/);
   assert.match(run("!poe what")[0].content, /Unknown Market command/);
+});
+
+test("Forgemarks and Bloodmarks aliases filter top and movers to the combined source", t => {
+  const { store, league, run } = setup(t);
+  for (const [at, price] of [[now - 24 * HOUR, 1], [now, 2]]) {
+    sample(store, league, "Forgemarks", "exchange", at, [
+      { id: "crimson-iron", name: "Crimson Iron", price, activity: 300 },
+      { id: "bloodvial-of-komaki", name: "Bloodvial of Komaki", price, activity: 300 },
+    ]);
+    sample(store, league, "Essences", "exchange", at, [
+      { id: "essence-of-haste", name: "Essence of Haste", price, activity: 300 },
+    ]);
+  }
+  for (const command of ["top", "movers"]) {
+    const [forgemarks] = run(`!poe ${command} forgemarks`);
+    assert.deepEqual(run(`!poe ${command} bloodmarks`), run(`!poe ${command} forgemarks`));
+    const output = forgemarks.embeds[0].description;
+    assert.match(output, /Crimson Iron/);
+    assert.match(output, /Bloodvial of Komaki/);
+    assert.doesNotMatch(output, /Essence of Haste/);
+    assert.match(run(`!poe ${command} craft`)[0].embeds[0].description, /Essence of Haste/);
+  }
 });
 
 test("cheap items, listing counts, unavailable quotes and missing history stay queryable", t => {

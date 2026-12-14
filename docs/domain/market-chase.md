@@ -8,7 +8,7 @@ Text prefix `!poe`, English, open to all channel participants (no curator role).
 
 | Command | Behavior |
 | --- | --- |
-| `!poe help` | Command list, syntax, category aliases (`currency`, `socket`, `craft`, `lineage`, `unique`, `boss`), item aliases (`div`, `ex`) |
+| `!poe help` | Command list, syntax, category aliases, item aliases (`div`, `ex`) |
 | `!poe rates` | Six core exchange rates and 6h, 24h, 7d changes |
 | `!poe price <name>` | Item card and default 7d chart |
 | `!poe history <name> [24h\|7d\|30d\|league]` | History chart + stats (default `7d`) |
@@ -19,7 +19,7 @@ Text prefix `!poe`, English, open to all channel participants (no curator role).
 | `!poe chase list` | Compact watchlist index with prices, Δ24h, and card links |
 | `!poe select <number>` | Resolve pending ambiguous item match |
 
-Category aliases (`src/market-commands/categories.ts`): `currency`, `socket` / `socketables`, `rune` / `runes`, `soul core` / `soul cores` / `soulcore` / `soulcores`, `idol` / `idols`, `craft` / `crafting`, `lineage`, `unique` / `uniques`, `boss` / `fragments` (`top` only).
+Category aliases (`src/market-commands/categories.ts`): `currency`, `socket` / `socketables`, `rune` / `runes`, `soul core` / `soul cores` / `soulcore` / `soulcores`, `idol` / `idols`, `craft` / `crafting`, `forgemarks` / `bloodmarks`, `lineage`, `unique` / `uniques`, `boss` / `fragments` (`top` only). `forgemarks` and `bloodmarks` both filter to the combined Forgemarks & Bloodmarks source and use the Crafting Currency movement rules.
 
 ## Search & Disambiguation (`search.ts`)
 

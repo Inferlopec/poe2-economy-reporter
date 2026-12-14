@@ -3,6 +3,7 @@
 ## 0.4.1
 
 - Track PoE 2 1.0 Forgemarks and Bloodmarks by default and include them in Crafting Currency.
+- Add `forgemarks` and `bloodmarks` aliases to `!poe help`, `!poe top`, and `!poe movers`.
 
 ## 0.4.0
 

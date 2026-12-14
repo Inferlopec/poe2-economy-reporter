@@ -18,13 +18,15 @@ const categories: Category[] = [
     group: "socketables", movementGroup: "socketables", source: "SoulCores" },
   { title: "Idols", aliases: ["idol", "idols"], group: "socketables", movementGroup: "socketables", source: "Idols" },
   { title: "Crafting Currency", aliases: ["craft", "crafting"], group: "crafting", movementGroup: "crafting" },
+  { title: "Forgemarks & Bloodmarks", aliases: ["forgemarks", "bloodmarks"],
+    group: "crafting", movementGroup: "crafting", source: "Forgemarks" },
   { title: "Lineage Supports", aliases: ["lineage"], group: "lineage_supports", movementGroup: "lineage_supports" },
   { title: "Uniques", aliases: ["unique", "uniques"], group: "popular_uniques", movementGroup: "popular_uniques" },
   { title: "Boss Fragments", aliases: ["boss", "fragments"], group: "boss_fragments" },
 ];
 
-export const categoryHelp = "currency · socket / socketables · rune / runes · soul core / soul cores / soulcore / soulcores · " +
-  "idol / idols · craft / crafting · lineage · unique / uniques · boss / fragments (top only)";
+export const categoryHelp = categories.map(({ aliases, movementGroup }) =>
+  `${aliases.join(" / ")}${movementGroup ? "" : " (top only)"}`).join(" · ");
 
 export function marketCategory(alias: string) {
   const category = categories.find(({ aliases }) => aliases.includes(alias.toLowerCase()));
