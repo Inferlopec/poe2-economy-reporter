@@ -346,21 +346,30 @@ test("SQLite item analysis uses dated quotes and supports 24h, 7d, 30d and full-
   const quote = (divine, exalted) => ({ divine, exalted });
   save(store, league, runes, at(-750), [["manual", 3, null]]);
   save(store, league, runes, at(-200), [["manual", 5, null]]);
-  save(store, league, runes, at(-168), [["manual", 200, null]], { primary: "exalted", rates: quote(0.005, 1) });
-  save(store, league, runes, at(-24), [["manual", 600, null]], { primary: "exalted", rates: quote(0.0025, 1) });
+  save(store, league, runes, at(-168), [["manual", 200, null]], { primary: "exalted", rates: { ...quote(0.005, 1), chaos: 0.1 } });
+  save(store, league, runes, at(-24), [["manual", 600, null]], { primary: "exalted", rates: { ...quote(0.0025, 1), chaos: 0.04 } });
   save(store, league, runes, at(-6), [["manual", 1, null]], { rates: quote(1, 300) });
-  save(store, league, runes, now, [["manual", 2, null]], { rates: quote(1, 500) });
+  save(store, league, runes, now, [["manual", 2, null]], { rates: { ...quote(1, 500), chaos: 30 } });
 
   const key = item(runes, "manual").key;
   const result = market.item(key, now);
   assert.equal(result.status, "fresh");
   assert.equal(result.current.exalted, 1000);
+  assert.equal(result.current.chaos, 60);
   assert.equal(result.change6h.percent, 100);
   assert.equal(result.change24h.reference.price, 1.5);
   assert.equal(result.change7d.reference.price, 1);
   assert.equal(result.range7d.min, 1);
   assert.equal(result.range7d.max, 2);
   assert.ok(result.range7d.gaps.length > 0);
+  const inChaos = market.item(key, now, "chaos");
+  assert.equal(inChaos.displayQuote, "chaos");
+  assert.equal(inChaos.displayStatus, "fresh");
+  assert.equal(inChaos.displayChange6h, null);
+  assert.equal(inChaos.displayChange24h.percent, 150);
+  assert.equal(inChaos.displayChange7d.percent, 200);
+  assert.deepEqual(inChaos.displayRange7d.points.map(({ price }) => price), [20, 24, 60]);
+  assert.deepEqual(market.history(key, "league", now, "chaos").points.map(({ price }) => price), [20, 24, 60]);
   assert.deepEqual(["24h", "7d", "30d", "league"].map((p) => market.history(key, p, now).points.length), [3, 4, 5, 6]);
   assert.equal(market.history("not-present", "league", now), null);
   assert.equal(market.daily(now).movers.socketables.gainers.length, 0);
@@ -462,6 +471,12 @@ test("Daily ranks boss fragments by current Div turnover, keeps fixed core rows 
 
   const daily = market.daily(now);
   assert.deepEqual(daily.coreRates.map(({ id }) => id), coreCurrencies.map(({ id }) => id));
+  assert.equal(daily.divineChaosRate.id, "divine-chaos");
+  assert.equal(daily.divineChaosRate.displayQuote, "chaos");
+  assert.equal(daily.divineChaosRate.displayRate, data.core.rates.chaos);
+  const exchange = market.exchangeRates(now);
+  assert.equal(exchange.rates.length, 7);
+  assert.deepEqual(exchange.rates.slice(0, 2).map(({ id }) => id), ["divine", "divine-chaos"]);
   assert.equal(daily.coreRates.find(({ id }) => id === "divine").change24h.reference.price, data.core.rates.exalted);
   assert.equal(daily.coreRates.find(({ id }) => id === "divine").rate, 500);
   assert.equal(daily.coreRates.find(({ id }) => id === "mirror").change24h.percent, 0);
@@ -486,4 +501,62 @@ test("Daily ranks boss fragments by current Div turnover, keeps fixed core rows 
   assert.notEqual(priorGeneration, next.generation);
   assert.equal(market.history(item(uniques, "weapon").key, "league", at(1)), null);
   assert.equal(market.daily(at(1)).warmup.phase, "launch");
+});
+
+test("currency-filtered lastKnown and history skip missing-rate snapshots in SQLite without scanning sample_rates", async (t) => {
+  const { store, league, market } = await storeFor(t);
+  for (let h = -299; h <= 0; h++) {
+    save(store, league, runes, at(h), [["no-chaos", 1 + (h + 300) * 0.01, 10]], {
+      primary: "divine",
+      rates: { divine: 1, exalted: 400 },
+    });
+  }
+  const key = item(runes, "no-chaos").key;
+  assert.equal([...store.itemObservationsNewestFirst(league, key, now, "chaos")].length, 0);
+
+  let rateReads = 0;
+  const originalSampleRates = store.sampleRates.bind(store);
+  store.sampleRates = (...args) => {
+    rateReads++;
+    return originalSampleRates(...args);
+  };
+
+  const missingHistory = market.history(key, "league", now, "chaos");
+  assert.equal(missingHistory.points.length, 0);
+  assert.equal(rateReads, 0);
+
+  const missingItem = market.item(key, now, "chaos");
+  assert.equal(missingItem.displayStatus, "missing_rate");
+  assert.equal(missingItem.lastKnown, null);
+  // Only the canonical 7d window + tolerance (`-170..0`, 171 hours) reads rates; `lastKnown` skips all 300 hours in SQL.
+  assert.equal(rateReads, 171);
+
+  // Older Chaos snapshot followed by an unchanged validation and later Div/Ex-only snapshots keeps validated Chaos lastKnown.
+  const baseAt = at(-50);
+  const validatedAt = at(-49);
+  const fp = "chaos-fp";
+  save(store, league, idols, baseAt, [["with-chaos", 2, 10]], {
+    primary: "divine",
+    rates: { divine: 1, exalted: 400, chaos: 20 },
+    poll: { fingerprint: fp, lastChangedAt: baseAt },
+  });
+  store.recordOverview(league, health("Idols", "exchange", validatedAt, {
+    status: "unchanged",
+    lastChangedAt: baseAt,
+    fingerprint: fp,
+  }));
+  for (let h = -48; h <= 0; h++) {
+    save(store, league, idols, at(h), [["with-chaos", 3, 10]], {
+      primary: "divine",
+      rates: { divine: 1, exalted: 400 },
+    });
+  }
+
+  rateReads = 0;
+  const chaosKey = item(idols, "with-chaos").key;
+  assert.equal([...store.itemObservationsNewestFirst(league, chaosKey, now, "chaos")].length, 1);
+  const recovered = market.item(chaosKey, now, "chaos");
+  assert.equal(recovered.displayStatus, "missing_rate");
+  assert.equal(recovered.lastKnown?.chaos, 40);
+  assert.equal(recovered.lastKnown?.validatedAt, validatedAt);
 });

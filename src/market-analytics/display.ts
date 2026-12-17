@@ -1,9 +1,9 @@
 import type { MarketGroup } from "../market-data/model.js";
-import type { PriceQuote } from "../market-data/quotes.js";
+import type { PriceCurrency, PriceQuote } from "../market-data/quotes.js";
 
 const secondaryDivineThreshold = 1;
 
-function meetsSecondaryDivineThreshold(value: number): boolean {
+export function meetsDivineThreshold(value: number): boolean {
   return value >= secondaryDivineThreshold || secondaryDivineThreshold - value <= Number.EPSILON;
 }
 
@@ -68,16 +68,16 @@ export function formatSigned(value: number | null | undefined, digits?: number):
   return value > 0 && formatted !== "0" ? `+${formatted}` : formatted;
 }
 
-export function quoteUnit(quote: PriceQuote): "Div" | "Ex" {
-  return quote === "divine" ? "Div" : "Ex";
+export function quoteUnit(quote: PriceCurrency): "Div" | "Ex" | "Chaos" {
+  return quote === "chaos" ? "Chaos" : quote === "divine" ? "Div" : "Ex";
 }
 
-export function formatAmount(value: number | null | undefined, quote: PriceQuote, digits?: number): string {
+export function formatAmount(value: number | null | undefined, quote: PriceCurrency, digits?: number): string {
   if (value == null || !Number.isFinite(value)) return "N/A";
   return `${formatNumber(value, digits)} ${quoteUnit(quote)}`;
 }
 
-export function formatSignedAmount(value: number | null | undefined, quote: PriceQuote, digits?: number): string {
+export function formatSignedAmount(value: number | null | undefined, quote: PriceCurrency, digits?: number): string {
   if (value == null || !Number.isFinite(value)) return "N/A";
   return `${formatSigned(value, digits)} ${quoteUnit(quote)}`;
 }
@@ -99,7 +99,7 @@ export function resolveDisplayQuote(
   const hasDiv = value?.divine != null && Number.isFinite(value.divine);
   const hasEx = value?.exalted != null && Number.isFinite(value.exalted);
   if (hasDiv) {
-    if (meetsSecondaryDivineThreshold(value!.divine!)) return "divine";
+    if (meetsDivineThreshold(value!.divine!)) return "divine";
     return hasEx ? "exalted" : "divine";
   }
   if (hasEx) return "exalted";

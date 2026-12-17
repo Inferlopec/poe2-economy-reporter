@@ -11,7 +11,7 @@ import type { ItemAnalysis, MarketAnalytics } from "../market-analytics/service.
 import { marketHour } from "../market-data/model.js";
 import type { PriceQuote } from "../market-data/quotes.js";
 import type { MarketStore } from "../market-data/store.js";
-import { label } from "../market-commands/item-card.js";
+import { chaosEquivalent, label } from "../market-commands/item-card.js";
 import type { CardOptions } from "../market-commands/item-card.js";
 import { itemLabel } from "../market-commands/search.js";
 import { HOUR } from "../shared.js";
@@ -69,8 +69,10 @@ function historyCoverage(remote: RemoteMessage): string | undefined {
 }
 
 function analysisSignature(item: ItemAnalysis) {
+  const chaosEq = chaosEquivalent(item, item.lastKnown);
   return [item.displayStatus, item.displayQuote, item.current?.observation.sampleId, item.lastKnown?.observation.sampleId,
-    itemLabel(item.item), item.displayChange24h?.percent, (item.current ?? item.lastKnown)?.validatedAt];
+    itemLabel(item.item), item.displayChange24h?.percent, (item.current ?? item.lastKnown)?.validatedAt,
+    ...(chaosEq ? [chaosEq] : [])];
 }
 
 function appliedChartQuote(signature: string | null, canonicalQuote: PriceQuote): PriceQuote {
@@ -122,9 +124,12 @@ export class ChaseService {
     const analysis = this.analytics.item(key, now);
     if (!analysis || analysis.league.generation !== generation) return this.changedLeague();
     const price = freshPrice(analysis);
+    const hasQuote = price !== null && (price.divine !== null || price.exalted !== null);
     const result = this.store.chase.add({
-      generation, itemKey: key, addedAt: now, baselineAt: now,
-      baselineDivine: price?.divine ?? null, baselineExalted: price?.exalted ?? null,
+      generation, itemKey: key, addedAt: now,
+      baselineAt: hasQuote ? price.validatedAt ?? price.at : null,
+      baselineDivine: hasQuote ? price.divine : null,
+      baselineExalted: hasQuote ? price.exalted : null,
     }, this.options.maxItems);
     if (result.state === "changed") return this.changedLeague();
     if (result.state === "full")
@@ -209,7 +214,7 @@ export class ChaseService {
 
   private rebasePending(now: number): void {
     for (const entry of this.store.chase.list()) {
-      if (entry.baselineAt !== null) continue;
+      if (entry.baselineAt !== null && (entry.baselineDivine !== null || entry.baselineExalted !== null)) continue;
       const item = this.analytics.item(entry.itemKey, now);
       if (!item || item.league.generation !== entry.generation) continue;
       const price = freshPrice(item);

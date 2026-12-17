@@ -9,9 +9,9 @@ Text prefix `!poe`, English, open to all channel participants (no curator role).
 | Command | Behavior |
 | --- | --- |
 | `!poe help` | Command list, syntax, category aliases, item aliases (`div`, `ex`) |
-| `!poe rates` | Six core exchange rates and 6h, 24h, 7d changes |
-| `!poe price <name>` | Item card and default 7d chart |
-| `!poe history <name> [24h\|7d\|30d\|league]` | History chart + stats (default `7d`) |
+| `!poe rates` | Seven exchange pairs (six core rates plus `Divine Orb (Chaos)`) and 6h, 24h, 7d changes |
+| `!poe price <name> [in chaos\|div\|ex]` | Item card and default 7d chart (optional explicit currency override) |
+| `!poe history <name> [24h\|7d\|30d\|league] [in chaos\|div\|ex]` | History chart + stats (default `7d`, optional currency override) |
 | `!poe top <category>` | Up to 10 fresh entries ordered by Divine price (`top currency` searches collected currency; labeled price-based) |
 | `!poe movers <category>` | Eligible 24h gainers and losers using [Daily rules and limits](analytics-daily.md) (`boss` / `fragments` is `top` only) |
 | `!poe chase add <name>` | Track a source-defined item variant in `#chase_items` |
@@ -29,13 +29,14 @@ Category aliases (`src/market-commands/categories.ts`): `currency`, `socket` / `
 
 ## Item Cards & PNG Charts (`item-card.ts`, `chart.ts`)
 
-- **Embed layout:** C2 dashboard card with `-#` category/league subtitle, `###` hero price (auto-switching `Div` at `≥ 1 Div` and `Ex` below `1 Div`), ANSI performance block (`6h` / `24h` / `7d` colored `%` + absolute delta), ANSI details block (Chase `Since` + `Baseline`, period `Range`, `Volume`/`Listings`), `> [!WARNING]` callouts for status/low-liquidity warnings, `-#` history coverage + verified poe.ninja link, compact footer, and native `embed.timestamp` (plus validated thumbnail when available).
+- **Embed layout:** C2 dashboard card with `-#` category/league subtitle, `###` hero price (auto-switching `Div` at `≥ 1 Div` and `Ex` below `1 Div`, or an explicit `in chaos|div|ex` quote in Market commands), ANSI performance block (`6h` / `24h` / `7d` colored `%` + absolute delta), ANSI details block (Chase `Since` + `Baseline`, period `Range`, `Volume`/`Listings`), `> [!WARNING]` callouts for status/low-liquidity warnings, `-#` history coverage + verified poe.ninja link, compact footer, and native `embed.timestamp` (plus validated thumbnail when available).
+- **Secondary Chaos equivalent:** On default `!poe price`, `!poe history`, and Chase cards (without an explicit currency override), append `(≈<value> Chaos)` next to the hero price when a positive observation-time `chaos` rate is available for items `< 1 Div` (quoted in `Ex`), `Divine Orb`, and `Exalted Orb`. Omit `(≈Chaos)` for items `≥ 1 Div`, `Mirror of Kalandra`, `Chaos Orb` (never self-quoted), explicit `in chaos|div|ex` views, missing `chaos` rates, `N/A` prices, and the Chase index / `!poe chase list`.
 - **PNG charts:** generated in memory at `800×240` px (compact V3 dark theme, smooth anti-aliased line, 10% gradient area fill strictly within connected segments, nice rounded Y ticks, 5 X ticks, top-right `Market data: poe.ninja` clear of Fluxer's `ALT` badge, header price + Chase P&L `%`, dashed `Base` line on Chase charts, High/Low markers, latest point + right-gutter pills, explicit unconnected data gaps, deterministic bucket aggregation preserving min/max/representative values on long spans). Show actual evidence coverage on partial history.
 - Market cards reference the PNG via `embeds[].image` (`attachment://...`). Chase uses an ordinary attachment alongside the embed and prints the item name + variant on the PNG. The chart requires at least two priced collection hours and uses the [history hour rules](analytics-daily.md).
 
 ## Chase Watchlist & Projections (`src/chase/`)
 
-- **Rules:** shared list in `#chase_items`, starts empty, `chase.max_items` default `10` (`1–12`). Any collected variant allowed (including Core Currency and cheap items); variants tracked separately. Adding an item records both available quotes from its fresh snapshot. A duplicate add preserves those prices and their date. If neither price is available when adding an item, its baseline stays `N/A` until removed and re-added.
+- **Rules:** shared list in `#chase_items`, starts empty, `chase.max_items` default `10` (`1–12`). Any collected variant allowed (including Core Currency and cheap items); variants tracked separately. Adding an item records both available quotes from its fresh snapshot. A duplicate add preserves those prices and their date. A pending baseline (when added without a fresh `Div`/`Ex` quote) uses the first fresh priced snapshot.
 - **Baseline:** `Since` uses the displayed quote when the baseline has that quote, otherwise it uses the stored quote with its unit shown. The PNG adds the baseline and P&L when its chart uses the baseline quote. On upgrade to v10, existing entries keep their order and card links and take a new baseline from the first available fresh snapshot during reconciliation. `Baseline` and `Since` show `N/A` while that snapshot is pending.
 - **Pinned index (`chase/index/`):** 1 compact pinned message showing `count/limit`, names/variants, prices, Δ24h, and card links (or add/remove/list instructions when empty).
 - **Persistence & concurrency:** SQLite watchlist (`store.ts`) is authoritative; cap, dedup, removal, and rollover run transactionally. Worker runs independently of collection via single-flight reconciliation, bounded retry timer, and market writer lock. Ownership keys `chase/card/` and `chase/index/` exempt active messages from TTL retention. Removal retires the projection for explicit DELETE (price history remains until league rollover; re-adding creates a new entry).

@@ -3,7 +3,7 @@ import {
   ANSI, ansiBlock, ansiSigned, formatAmount, formatPercent, formatShortTime, formatSigned, formatTime, stripAnsi,
 } from "../market-analytics/display.js";
 import type { PriceChange } from "../market-analytics/prices.js";
-import type { CoreRate, DailyAnalysis } from "../market-analytics/service.js";
+import type { DailyAnalysis, ExchangeRateRow } from "../market-analytics/service.js";
 import type { MovementGroup } from "../market-analytics/config.js";
 import type { BossFragment } from "../market-analytics/ranking.js";
 import type { MarketGroup } from "../market-data/model.js";
@@ -157,7 +157,7 @@ function formatCoreDelta(change: PriceChange | null | undefined): { text: string
   };
 }
 
-function resolveCoreDisplay(currency: (typeof coreCurrencies)[number], rate: CoreRate | undefined) {
+function resolveCoreDisplay(currency: { id: string; name: string }, rate: ExchangeRateRow | undefined) {
   if (rate?.displayStatus !== "fresh" || rate.displayRate === null) {
     return {
       name: shortCoreName[currency.id] ?? currency.name,
@@ -180,8 +180,11 @@ function resolveCoreDisplay(currency: (typeof coreCurrencies)[number], rate: Cor
 }
 
 function currencyEmbed(data: DailyAnalysis, options: DailyReportOptions): RichEmbed[] {
-  const rows = coreCurrencies.map((currency) =>
-    resolveCoreDisplay(currency, data.coreRates.find(({ id }) => id === currency.id)));
+  const rows = coreCurrencies.flatMap((currency) => {
+    const coreRow = resolveCoreDisplay(currency, data.coreRates.find(({ id }) => id === currency.id));
+    if (currency.id !== "divine" || !data.divineChaosRate) return [coreRow];
+    return [coreRow, resolveCoreDisplay({ id: "divine-chaos", name: "Divine Orb (Chaos)" }, data.divineChaosRate)];
+  });
   const colName = Math.max("Currency".length, ...rows.map((r) => r.name.length));
   const colPrice = Math.max("Price".length, ...rows.map((r) => r.price.length));
   const col24 = Math.max("24h".length, ...rows.map((r) => r.d24.text.length));

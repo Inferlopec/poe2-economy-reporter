@@ -159,15 +159,16 @@ test("selection preserves the requested period and cannot cross user, channel or
   assert.match(run("!poe select 1", { ...request, now: rollover })[0].content, /No matching pending/);
 });
 
-test("rates use the six native rows while top and movers apply their respective rules", t => {
+test("rates include Divine Orb (Chaos) while top and movers apply their respective rules", t => {
   const { run } = setup(t);
   const ratesPlain = stripAnsi(run("!poe rates")[0].embeds[0].description);
   const rateRows = ratesPlain.split("\n").filter(line =>
-    /^(?:Divine Orb|Chaos Orb|Perfect Chaos|Perfect Exalt|Annulment|Mirror)\s+/.test(line));
-  assert.equal(rateRows.length, 6);
+    /^(?:Divine Orb|Chaos Orb|Perfect Chaos|Perfect Exalt|Annulment|Mirror)\b/.test(line));
+  assert.equal(rateRows.length, 7);
   assert.match(rateRows[0], /Divine Orb\s+400 Ex/);
-  assert.match(rateRows[1], /Chaos Orb\s+N\/A/);
-  assert.match(rateRows[5], /Mirror\s+800 Div/);
+  assert.match(rateRows[1], /Divine Orb \(Chaos\)\s+N\/A/);
+  assert.match(rateRows[2], /Chaos Orb\s+N\/A/);
+  assert.match(rateRows[6], /Mirror\s+800 Div/);
 
   const top = run("!poe top rune")[0].embeds[0];
   const topPlain = stripAnsi(top.description);
@@ -202,7 +203,7 @@ test("rates, item card and disambiguation auto-switch Ex <-> Div at 1 Div", t =>
   const later = now + HOUR;
   sample(store, league, "Runes", "exchange", later, [
     { id: "affordable-rune", name: "Affordable Rune", price: 0.02, activity: 3 },
-  ], "divine", { divine: 1, exalted: 800 });
+  ], "divine", { divine: 1, exalted: 800, chaos: 40 });
   sample(store, league, "Currency", "exchange", later, [
     { id: "divine", name: "Divine Orb", price: 1, activity: 8000 },
     { id: "exalted", name: "Exalted Orb", price: 0.005, activity: 8000 },
@@ -211,26 +212,32 @@ test("rates, item card and disambiguation auto-switch Ex <-> Div at 1 Div", t =>
     { id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 2.5, activity: 900 },
     { id: "annul", name: "Orb of Annulment", price: 1, activity: 1500 },
     { id: "mirror", name: "Mirror of Kalandra", price: 800, activity: 10 },
-  ]);
+  ], "divine", { divine: 1, exalted: 400, chaos: 20 });
 
   const ratesPlain = stripAnsi(run("!poe rates", { ...request, now: later })[0].embeds[0].description);
   assert.match(ratesPlain, /Divine Orb\s+400 Ex/);
+  assert.match(ratesPlain, /Divine Orb \(Chaos\)\s+20 Chaos/);
   assert.match(ratesPlain, /Chaos Orb\s+20 Ex/);
   assert.match(ratesPlain, /Perfect Chaos\s+200 Ex/);
   assert.match(ratesPlain, /Perfect Exalt\s+2\.5 Div/);
   assert.match(ratesPlain, /Annulment\s+1 Div/);
   assert.match(ratesPlain, /Mirror\s+800 Div/);
   const rateChanged = stripAnsi(run("!poe price Affordable Rune", { ...request, now: later })[0].embeds[0].description);
-  assert.match(rateChanged, /### 16 Ex/);
+  assert.match(rateChanged, /### 16 Ex \(≈0\.8 Chaos\)/);
   assert.match(rateChanged, /24h\s+\+284%/);
 
   const [card] = run("!poe price Perfect Exalted Orb", { ...request, now: later });
   const cardPlain = stripAnsi(card.embeds[0].description);
-  assert.match(cardPlain, /### 2\.5 Div/);
+  assert.match(cardPlain, /### 2\.5 Div\n/);
   assert.match(cardPlain, /7d Range\s+2\.5 – 2\.5 Div/);
   const [exalted] = run("!poe history ex", { ...request, now: later });
+  assert.match(stripAnsi(exalted.embeds[0].description), /### 0\.005 Div \(≈0\.1 Chaos\)\n/);
   assert.match(stripAnsi(exalted.embeds[0].description), /7d Range\s+0\.003 – 0\.005 Div/);
   assert.match(exalted.files[0].description, /Divine Orb price chart/);
+  assert.match(stripAnsi(run("!poe price div", { ...request, now: later })[0].embeds[0].description),
+    /### 400 Ex \(≈20 Chaos\)\n/);
+  assert.match(stripAnsi(run("!poe price Chaos Orb", { ...request, now: later })[0].embeds[0].description),
+    /### 20 Ex\n/);
 
   const [matches] = run("!poe price Perfect", { ...request, now: later });
   assert.match(matches.embeds[0].description, /Perfect Chaos Orb\*\* · Currency · 200 Ex\n/);
@@ -242,6 +249,7 @@ test("rates, item card and disambiguation auto-switch Ex <-> Div at 1 Div", t =>
   ], "exalted", { exalted: 1 });
   const missingDivPlain = stripAnsi(run("!poe rates", { ...request, now: noDivRate })[0].embeds[0].description);
   assert.match(missingDivPlain, /Perfect Exalt\s+1,000 Ex/);
+  assert.match(missingDivPlain, /Divine Orb \(Chaos\)\s+N\/A/);
 
   const divOnly = noDivRate + HOUR;
   sample(store, league, "Currency", "exchange", divOnly, [
@@ -277,4 +285,96 @@ test("Daily counts missing 24h history in the selected currency and shows a Div-
   const divOnly = buildDailyReport(analytics.daily(at + HOUR), at + HOUR, config.daily)[0].embeds[0];
   assert.match(stripAnsi(divOnly.description), /Perfect Exalt\s+1\.3 Div/);
   assert.doesNotMatch(divOnly.footer.text, /Missing exchange rates/);
+});
+
+test("on-demand in chaos|div|ex charts, disambiguation, rates history, and missing chaos rate handling", t => {
+  const { store, league, run } = setup(t);
+  const at = now + 200 * HOUR;
+  for (const [offset, chaos] of [[168, 10], [24, 15], [6, 18], [0, 20]]) {
+    sample(store, league, "Currency", "exchange", at - offset * HOUR, [
+      { id: "divine", name: "Divine Orb", price: 1 },
+      { id: "chaos", name: "Chaos Orb", price: 1 / chaos },
+      { id: "perfect-chaos-orb", name: "Perfect Chaos Orb", price: 0.5 },
+    ], "divine", { divine: 1, exalted: 400, chaos });
+    sample(store, league, "UniqueWeapons", "stash", at - offset * HOUR, [
+      { id: "example-bow", name: "Example Bow", variant: "Two Sockets", price: 3, activity: 4 },
+      { id: "example-bow", name: "Example Bow", variant: "Three Sockets", corrupted: true, price: 8, activity: 70 },
+    ], "divine", { divine: 1, exalted: 400, chaos });
+  }
+  const context = { ...request, now: at };
+
+  // !poe rates shows Divine Orb (Chaos) with 6h, 24h, 7d changes
+  const ratesPlain = stripAnsi(run("!poe rates", context)[0].embeds[0].description);
+  assert.match(ratesPlain, /Divine Orb \(Chaos\)\s+20 Chaos\s+\+11\.1%\s+\+33\.3%\s+\+100%/);
+
+  // Explicit `in chaos` / `in c` / `in div` / `in ex`
+  const [pcoChaos] = run("!poe price Perfect Chaos Orb in chaos", context);
+  const pcoChaosPlain = stripAnsi(pcoChaos.embeds[0].description);
+  assert.match(pcoChaosPlain, /### 10 Chaos\n/);
+  assert.match(pcoChaosPlain, /6h\s+\+11\.11%\s+\(\+1 Chaos\)/);
+  assert.match(pcoChaosPlain, /24h\s+\+33\.33%\s+\(\+2\.5 Chaos\)/);
+  assert.match(pcoChaosPlain, /7d\s+\+100%\s+\(\+5 Chaos\)/);
+  assert.match(pcoChaosPlain, /7d Range\s+5 – 10 Chaos/);
+  assert.match(pcoChaos.files[0].description, /Chaos Orb price chart/);
+
+  assert.match(stripAnsi(run("!poe price Perfect Chaos Orb in c", context)[0].embeds[0].description), /### 10 Chaos\n/);
+  assert.match(stripAnsi(run("!poe price Perfect Chaos Orb in div", context)[0].embeds[0].description), /### 0\.5 Div\n/);
+  assert.match(stripAnsi(run("!poe price Mirror of Kalandra in ex", { ...request, now })[0].embeds[0].description), /### 320,000 Ex\n/);
+
+  // History supports both `<name> <period> in chaos` and `<name> in chaos <period>`
+  const [histA] = run("!poe history Perfect Chaos Orb 30d in chaos", context);
+  const [histB] = run("!poe history Perfect Chaos Orb in chaos 30d", context);
+  assert.match(histA.embeds[0].description, /-# 30d history:/);
+  assert.equal(histA.embeds[0].description, histB.embeds[0].description);
+
+  // Disambiguation preserves `in chaos` across `!poe select`
+  const [matches] = run("!poe history Example Bow in chaos 30d", context);
+  assert.match(matches.embeds[0].description, /Two Sockets.*60 Chaos/);
+  const [selected] = run("!poe select 1", context);
+  assert.match(stripAnsi(selected.embeds[0].description), /### 60 Chaos\n/);
+  assert.match(selected.embeds[0].description, /-# 30d history:/);
+  assert.match(selected.files[0].description, /Chaos Orb price chart/);
+
+  // No prior Chaos history: explicit `in chaos` shows N/A + Missing exchange rate
+  const neverChaos = stripAnsi(run("!poe price Affordable Rune in chaos", request)[0].embeds[0].description);
+  assert.match(neverChaos, /### N\/A\n/);
+  assert.match(neverChaos, /Missing exchange rate/);
+
+  // Stale explicit `in chaos` preserves last known Chaos price
+  const staleChaos = stripAnsi(run("!poe price Perfect Chaos Orb in chaos", { ...request, now: at + 3 * HOUR })[0].embeds[0].description);
+  assert.match(staleChaos, /Stale data/);
+  assert.match(staleChaos, /### 10 Chaos \(last known\)/);
+
+  // Missing `chaos` rate: default silently omits (≈Chaos), explicit `in chaos` retains prior Chaos price as last known
+  const noChaos = at + HOUR;
+  sample(store, league, "Currency", "exchange", noChaos, [
+    { id: "divine", name: "Divine Orb", price: 1 },
+    { id: "perfect-chaos-orb", name: "Perfect Chaos Orb", price: 0.5 },
+  ], "divine", { divine: 1, exalted: 400 });
+  const noChaosDefault = stripAnsi(run("!poe price Perfect Chaos Orb", { ...request, now: noChaos })[0].embeds[0].description);
+  assert.match(noChaosDefault, /### 200 Ex\n/);
+  assert.doesNotMatch(noChaosDefault, /Missing exchange rate/);
+  const noChaosExplicit = stripAnsi(run("!poe price Perfect Chaos Orb in chaos", { ...request, now: noChaos })[0].embeds[0].description);
+  assert.match(noChaosExplicit, /Missing exchange rate/);
+  assert.match(noChaosExplicit, /### 10 Chaos \(last known\)/);
+  assert.match(stripAnsi(run("!poe rates", { ...request, now: noChaos })[0].embeds[0].description), /Divine Orb \(Chaos\)\s+N\/A/);
+
+  // Even when `noChaos` later goes stale, `in chaos` still preserves 10 Chaos from the earlier Chaos snapshot
+  const noChaosStale = stripAnsi(run("!poe price Perfect Chaos Orb in chaos", { ...request, now: noChaos + 3 * HOUR })[0].embeds[0].description);
+  assert.match(noChaosStale, /Stale data/);
+  assert.match(noChaosStale, /### 10 Chaos \(last known\)/);
+
+  // Symmetrically, a Chaos-only snapshot does not erase a prior Div/Ex last-known price on default `!poe price`
+  const runeChaosOnly = noChaos + HOUR;
+  sample(store, league, "Runes", "exchange", runeChaosOnly, [
+    { id: "affordable-rune", name: "Affordable Rune", price: 40, activity: 5 },
+  ], "chaos", { chaos: 1 });
+  const defaultWithChaosOnly = stripAnsi(run("!poe price Affordable Rune", { ...request, now: runeChaosOnly })[0].embeds[0].description);
+  assert.match(defaultWithChaosOnly, /Missing exchange rate/);
+  assert.match(defaultWithChaosOnly, /### 8 Ex \(last known\)/);
+  const explicitChaosOnly = stripAnsi(run("!poe price Affordable Rune in chaos", { ...request, now: runeChaosOnly })[0].embeds[0].description);
+  assert.match(explicitChaosOnly, /### 40 Chaos\n/);
+  const defaultAfterChaosStale = stripAnsi(run("!poe price Affordable Rune", { ...request, now: runeChaosOnly + 3 * HOUR })[0].embeds[0].description);
+  assert.match(defaultAfterChaosStale, /Stale data/);
+  assert.match(defaultAfterChaosStale, /### 8 Ex \(last known\)/);
 });

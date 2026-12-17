@@ -133,6 +133,22 @@ export function dailyExample(now: number, options: { rowsPerSide?: number; longN
         change6h: null, change7d: { current, reference: { ...reference, at: now - 7 * 86_400_000 }, absolute: 1,
           percent: 10 } };
     }),
+    divineChaosRate: (() => {
+      const current = { observation: { key: "divine", leagueId: "Synthetic Test League", leagueGeneration: 1,
+        hour: Math.floor(now / 3_600_000), fetchedAt: now, sampleId: 1 }, at: now, timeBasis: "source" as const,
+        quote: "chaos" as const, price: 20 };
+      const reference24 = { ...current, at: now - 86_400_000, price: 18 };
+      const reference7 = { ...current, at: now - 7 * 86_400_000, price: 16 };
+      return {
+        id: "divine-chaos", name: "Divine Orb (Chaos)", status: "fresh" as const,
+        displayQuote: "chaos" as const, displayStatus: "fresh" as const, displayRate: 20,
+        displayChanges: {
+          change6h: null,
+          change24h: { current, reference: reference24, absolute: 2, percent: 2 / 18 * 100 },
+          change7d: { current, reference: reference7, absolute: 4, percent: 25 },
+        },
+      };
+    })(),
     movers, bossFragments: Array.from({ length: 5 }, (_, i) => {
       const base = movement("crafting", i, 1, now, false);
       return { item: { ...base.item, name: bossNames[i], variant: null,

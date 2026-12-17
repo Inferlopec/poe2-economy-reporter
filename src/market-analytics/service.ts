@@ -3,7 +3,7 @@ import { observationTime, sampleFreshnessAt, unchangedEvidenceAt } from "../mark
 import { marketHour } from "../market-data/model.js";
 import type { MarketConfig } from "../market-data/config.js";
 import type { CurrentLeague, MarketGroup, MarketItem, MarketSource, SourceHealth } from "../market-data/model.js";
-import type { PriceQuote } from "../market-data/quotes.js";
+import type { PriceCurrency, PriceQuote } from "../market-data/quotes.js";
 import type { MarketStore, StoredObservation } from "../market-data/store.js";
 import { coreCurrencies, dailyGroupsForSource } from "../market-data/taxonomy.js";
 import { resolveDisplayQuote } from "./display.js";
@@ -33,11 +33,11 @@ interface Comparisons {
   change7d: PriceChange | null;
 }
 
-export interface ItemAnalysis extends CurrentPrice, Comparisons {
+export interface ItemAnalysis<Q extends PriceCurrency = PriceQuote> extends CurrentPrice, Comparisons {
   league: CurrentLeague;
   item: MarketItem;
   quote: PriceQuote;
-  displayQuote: PriceQuote;
+  displayQuote: Q;
   /** Current price status in the denomination selected for display. */
   displayStatus: PriceStatus;
   displayChange6h: PriceChange | null;
@@ -46,6 +46,16 @@ export interface ItemAnalysis extends CurrentPrice, Comparisons {
   lastKnown: ValuedObservation | null;
   range7d: PriceHistory;
   displayRange7d: PriceHistory;
+}
+
+export interface ExchangeRateRow {
+  id: string;
+  name: string;
+  status: PriceStatus;
+  displayQuote: PriceCurrency;
+  displayStatus: PriceStatus;
+  displayRate: number | null;
+  displayChanges: Comparisons;
 }
 
 export interface CoreRate extends CurrentPrice, Comparisons {
@@ -64,6 +74,7 @@ export interface DailyAnalysis {
   league: CurrentLeague;
   warmup: Warmup;
   coreRates: CoreRate[];
+  divineChaosRate: ExchangeRateRow;
   movers: Record<MovementGroup, MovementRanking>;
   bossFragments: BossFragment[];
   sources: (MarketSource & { health: SourceHealth | null })[];
@@ -96,6 +107,11 @@ const emptyGroupStatus = (): DailyGroupStatus => ({ sources: [], unavailableSour
 const currency: MarketSource = { type: "Currency", family: "exchange" };
 const requiredQuote = (item: MarketItem): PriceQuote =>
   item.group === "core_currency" ? coreCurrencies.find(({ id }) => id === item.sourceId)?.quote ?? "divine" : "divine";
+
+function hasPrice(value: ValuedObservation | null, quote?: PriceCurrency): value is ValuedObservation {
+  if (value === null) return false;
+  return quote ? value[quote] !== null : value.divine !== null || value.exalted !== null;
+}
 
 export function currentLeagueWarmup(league: CurrentLeague, now: number, config: AnalyticsConfig): Warmup {
   return leagueWarmup(league.id,
@@ -148,7 +164,7 @@ class AnalyticsRead {
   }
 
   current(
-    raw: StoredObservation | undefined, health: SourceHealth | null, quote: PriceQuote,
+    raw: StoredObservation | undefined, health: SourceHealth | null, quote: PriceCurrency,
   ): CurrentPrice {
     if (health?.status === "unavailable") return { status: "source_unavailable", current: null };
     if (health?.status === "stale") return { status: "stale", current: null };
@@ -178,15 +194,18 @@ class AnalyticsRead {
     return this.store.latestSourceObservations(this.league, source, this.now, key);
   }
 
-  lastKnown(key: string): ValuedObservation | null {
+  lastKnown(key: string, quote?: PriceCurrency): ValuedObservation | null {
+    const filter = quote ?? "any_quote";
     let to = marketHour(this.now);
-    for (const raw of this.store.itemObservationsNewestFirst(this.league, key, this.now)) {
-      for (const { sample, validatedAt } of this.store.validatedHistory(this.league, key, raw.hour + 1, to, this.now, true)) {
-        const confirmed = this.value(sample, validatedAt);
-        if (confirmed && (confirmed.divine !== null || confirmed.exalted !== null)) return confirmed;
+    for (const raw of this.store.itemObservationsNewestFirst(this.league, key, this.now, filter)) {
+      if (raw.hour + 1 <= to) {
+        for (const { sample, validatedAt } of this.store.validatedHistory(this.league, key, raw.hour + 1, to, this.now, true, filter)) {
+          const confirmed = this.value(sample, validatedAt);
+          if (hasPrice(confirmed, quote)) return confirmed;
+        }
       }
       const value = this.value(raw);
-      if (value && (value.divine !== null || value.exalted !== null)) return value;
+      if (hasPrice(value, quote)) return value;
       to = raw.hour;
     }
     return null;
@@ -201,7 +220,7 @@ class AnalyticsRead {
     return change ? { item, change, activity } : null;
   }
 
-  comparison(value: ValuedObservation | null, quote: PriceQuote, hours: number, earliestAt = 0) {
+  comparison(value: ValuedObservation | null, quote: PriceCurrency, hours: number, earliestAt = 0) {
     const current = point(value, quote);
     if (!current || current.at < earliestAt) return null;
     const target = current.at - hours * HOUR;
@@ -213,18 +232,18 @@ class AnalyticsRead {
     return referenceChange(current, this.points(current.observation.key, quote, from, to, earliestAt), hours * HOUR);
   }
 
-  private *points(key: string, quote: PriceQuote, from: number, to: number, earliestAt = 0): IterableIterator<PricePoint> {
-    for (const raw of this.store.history(this.league, key, from, to)) {
+  private *points(key: string, quote: PriceCurrency, from: number, to: number, earliestAt = 0): IterableIterator<PricePoint> {
+    for (const raw of this.store.history(this.league, key, from, to, quote)) {
       const priced = point(this.value(raw), quote);
       if (priced && priced.at >= earliestAt) yield priced;
     }
-    for (const { sample, validatedAt } of this.store.validatedHistory(this.league, key, from, to, this.now)) {
+    for (const { sample, validatedAt } of this.store.validatedHistory(this.league, key, from, to, this.now, false, quote)) {
       const priced = point(this.value(sample, validatedAt), quote);
       if (priced && priced.at >= earliestAt) yield priced;
     }
   }
 
-  history(key: string, quote: PriceQuote, period: HistoryPeriod): PriceHistory {
+  history(key: string, quote: PriceCurrency, period: HistoryPeriod): PriceHistory {
     const toHour = marketHour(this.now);
     if (period === "league") {
       const points = [...this.points(key, quote, 0, toHour)];
@@ -237,7 +256,7 @@ class AnalyticsRead {
     return summarizeHistory(this.points(key, quote, fromHour, toHour), quote, fromHour, toHour);
   }
 
-  comparisons(value: ValuedObservation | null, quote: PriceQuote): Comparisons {
+  comparisons(value: ValuedObservation | null, quote: PriceCurrency): Comparisons {
     return {
       change6h: this.comparison(value, quote, 6),
       change24h: this.comparison(value, quote, 24),
@@ -250,9 +269,11 @@ class AnalyticsRead {
     return this.value(reference.observation, validatedAt)?.activity ?? null;
   }
 
-  coreRates(): CoreRate[] {
-    const health = this.health(currency);
-    const latest = new Map([...this.latest(currency)].map((raw) => [raw.sourceId, raw]));
+  coreRates(
+    health = this.health(currency),
+    observations: Iterable<StoredObservation> = this.latest(currency),
+  ): CoreRate[] {
+    const latest = new Map([...observations].map((raw) => [raw.sourceId, raw]));
     return coreCurrencies.map((core) => {
       const current = this.current(latest.get(core.id), health, core.quote);
       const displayQuote = resolveDisplayQuote(core.id, "core_currency", core.quote, current.current);
@@ -265,6 +286,32 @@ class AnalyticsRead {
         rate: current.current?.[core.quote] ?? null,
         displayQuote, displayStatus, displayRate, displayChanges };
     });
+  }
+
+  divineChaosRate(
+    health = this.health(currency),
+    observations: Iterable<StoredObservation> = this.latest(currency),
+  ): ExchangeRateRow {
+    const divine = [...observations].find(({ sourceId }) => sourceId === "divine");
+    const { status, current } = this.current(divine, health, "chaos");
+    return {
+      id: "divine-chaos",
+      name: "Divine Orb (Chaos)",
+      status,
+      displayQuote: "chaos",
+      displayStatus: status,
+      displayRate: current?.chaos ?? null,
+      displayChanges: this.comparisons(current, "chaos"),
+    };
+  }
+
+  exchangeRates() {
+    const health = this.health(currency);
+    const observations = [...this.latest(currency)];
+    const pair = this.divineChaosRate(health, observations);
+    const rates: ExchangeRateRow[] = this.coreRates(health, observations)
+      .flatMap(rate => rate.id === "divine" ? [rate, pair] : [rate]);
+    return { league: this.league, rates };
   }
 }
 
@@ -280,6 +327,10 @@ export class MarketAnalytics {
 
   coreRates(now = Date.now()): CoreRate[] | null {
     return this.read(now, (read) => read.coreRates());
+  }
+
+  exchangeRates(now = Date.now()) {
+    return this.read(now, (read) => read.exchangeRates());
   }
 
   league(now = Date.now()) {
@@ -324,7 +375,9 @@ export class MarketAnalytics {
     });
   }
 
-  item(key: string, now = Date.now()): ItemAnalysis | null {
+  item(key: string, now?: number): ItemAnalysis<PriceQuote> | null;
+  item(key: string, now: number, quoteOverride: PriceCurrency | undefined): ItemAnalysis<PriceCurrency> | null;
+  item(key: string, now = Date.now(), quoteOverride?: PriceCurrency): ItemAnalysis<PriceCurrency> | null {
     return this.read(now, (read) => {
       const item = this.store.item(read.league, key);
       if (!item) return null;
@@ -332,13 +385,13 @@ export class MarketAnalytics {
       const quote = requiredQuote(item);
       const [raw] = read.latest(source, key);
       const current = read.current(raw, read.health(source), quote);
-      const lastKnown = current.current && (current.current.divine !== null || current.current.exalted !== null)
-        ? current.current : read.lastKnown(key);
+      const lastKnown = hasPrice(current.current, quoteOverride) ? current.current : read.lastKnown(key, quoteOverride);
       const comparisons = read.comparisons(current.current, quote);
       const range7d = read.history(key, quote, "7d");
-      const displayQuote = resolveDisplayQuote(item.sourceId, item.group, quote, lastKnown);
+      const displayQuote = quoteOverride ?? resolveDisplayQuote(item.sourceId, item.group, quote, lastKnown);
       const displayHasCurrent = positive(current.current?.[displayQuote]);
-      const displayStatus = displayHasCurrent ? "fresh" : current.status;
+      const displayStatus = displayHasCurrent ? "fresh"
+        : quoteOverride && current.status === "fresh" ? "missing_rate" : current.status;
       const displayValue = displayHasCurrent ? current.current : null;
       const displayComparisons = read.comparisons(displayValue, displayQuote);
       const displayRange7d = displayQuote === quote ? range7d : read.history(key, displayQuote, "7d");
@@ -352,7 +405,7 @@ export class MarketAnalytics {
     });
   }
 
-  history(key: string, period: HistoryPeriod, now = Date.now(), quoteOverride?: PriceQuote): PriceHistory | null {
+  history(key: string, period: HistoryPeriod, now = Date.now(), quoteOverride?: PriceCurrency): PriceHistory | null {
     return this.read(now, (read) => {
       const item = this.store.item(read.league, key);
       return item ? read.history(key, quoteOverride ?? requiredQuote(item), period) : null;
@@ -405,13 +458,16 @@ export class MarketAnalytics {
         [group, rankDailyMovers(group, candidates.get(group)!, config)],
       )) as DailyAnalysis["movers"];
       const coreStatus = groupStatus.core_currency!;
-      const coreRates = read.coreRates();
-      for (const rate of coreRates) {
+      const currencyHealth = read.health(currency);
+      const currencyObservations = [...read.latest(currency)];
+      const coreRates = read.coreRates(currencyHealth, currencyObservations);
+      const divineChaosRate = read.divineChaosRate(currencyHealth, currencyObservations);
+      for (const rate of [...coreRates, divineChaosRate]) {
         if (rate.displayStatus === "missing_rate") coreStatus.missingRates++;
         if (rate.displayStatus === "fresh" && !rate.displayChanges.change24h) coreStatus.missingHistory++;
       }
       return { league: read.league, warmup: currentLeagueWarmup(read.league, now, config),
-        coreRates, movers, bossFragments: rankBossFragments(fragments, config.bossFragmentsLimit),
+        coreRates, divineChaosRate, movers, bossFragments: rankBossFragments(fragments, config.bossFragmentsLimit),
         sources, sourceFreshness, groupStatus };
     });
   }

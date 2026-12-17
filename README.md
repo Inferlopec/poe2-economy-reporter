@@ -34,20 +34,20 @@ flowchart LR
 
 ## Installation and operation
 
-Follow the [installation guide](docs/INSTALLATION.md) for the Docker Compose setup, least-privilege Fluxer permissions, preflight checks, upgrades, diagnostics, and recovery. The default Compose file pins the `0.4.1` Linux/amd64 image; a separate overlay builds from source.
+Follow the [installation guide](docs/INSTALLATION.md) for the Docker Compose setup, least-privilege Fluxer permissions, preflight checks, upgrades, diagnostics, and recovery. The default Compose file pins the `0.4.2` Linux/amd64 image; a separate overlay builds from source.
 
 ## Daily report
 
-Daily publishes at `09:00` `Europe/Riga` by default, with up to 57 positions across three thematic messages. It uses available fresh data when a source is degraded and does not publish a second report when a source recovers. Copy [config.market.example.yaml](config.market.example.yaml) to `config.market.yaml` and enable the read-only mount in [compose.yaml](compose.yaml) to adjust the timezone, schedule, catch-up window (default 3 hours, ending by local midnight), colors, or thresholds. Set `daily.enabled: false` to run without `#daily`.
+Daily publishes at `09:00` `Europe/Riga` by default, with up to 58 positions across three thematic messages. It uses available fresh data when a source is degraded and does not publish a second report when a source recovers. Copy [config.market.example.yaml](config.market.example.yaml) to `config.market.yaml` and enable the read-only mount in [compose.yaml](compose.yaml) to adjust the timezone, schedule, catch-up window (default 3 hours, ending by local midnight), colors, or thresholds. Set `daily.enabled: false` to run without `#daily`.
 
 ## Market commands
 
 | Command | Result |
 | --- | --- |
 | `!poe help` | Syntax and aliases |
-| `!poe rates` | Six core rates and 6h, 24h, and 7d changes |
-| `!poe price <name>` | Item price, activity, changes, range, and 7d chart |
-| `!poe history <name> [24h\|7d\|30d\|league]` | Item history; defaults to 7d |
+| `!poe rates` | Seven exchange pairs (including Divine Orb in Chaos) and 6h, 24h, and 7d changes |
+| `!poe price <name> [in chaos\|div\|ex]` | Item price, activity, changes, range, and 7d chart |
+| `!poe history <name> [24h\|7d\|30d\|league] [in chaos\|div\|ex]` | Item history; defaults to 7d |
 | `!poe top <category>` | Up to ten positions ordered by fresh Divine price |
 | `!poe movers <category>` | Eligible 24h gainers and losers |
 | `!poe chase add <name>` | Add an item variant to the shared watchlist |
@@ -56,6 +56,8 @@ Daily publishes at `09:00` `Europe/Riga` by default, with up to 57 positions acr
 | `!poe select <number>` | Resolve the latest ambiguous item request |
 
 Search supports source variants, aliases (`div`, `ex`), partial matches, and bounded typo matching. Ambiguous selections are scoped per user, channel, and league, and expire after five minutes. Charts display actual coverage and gaps without interpolation.
+
+Default item and Chase cards show a `(≈Chaos)` equivalent alongside `Ex` or `Div` for items below `1 Div`, `Divine Orb`, and `Exalted Orb` when a `chaos` rate is available; `!poe price` and `!poe history` also accept `in chaos`, `in div`, or `in ex` to render deltas and PNG charts in that currency.
 
 Everyone who can use Market commands can manage Chase. The watchlist starts empty and tracks up to ten variants by default (`chase.max_items`, 1–12). Removed variants keep their price history until league rollover.
 

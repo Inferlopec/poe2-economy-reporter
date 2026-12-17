@@ -5,9 +5,11 @@ import { renderMarketChart } from "../dist/market-commands/chart.js";
 import type { PriceHistory, PricePoint } from "../src/market-analytics/prices.ts";
 
 const hour = 3_600_000;
-function history(atHours: number[], prices: number[], from = 0, to = 24): PriceHistory {
+function history(
+  atHours: number[], prices: number[], from = 0, to = 24, quote: PriceHistory["quote"] = "divine",
+): PriceHistory {
   const points = atHours.map((at, index) => ({
-    at: at * hour, price: prices[index]!, quote: "divine" as const, timeBasis: "source" as const,
+    at: at * hour, price: prices[index]!, quote, timeBasis: "source" as const,
     observation: { hour: at, key: "item", leagueId: "league", leagueGeneration: 1 },
   })) as PricePoint[];
   const gaps: PriceHistory["gaps"] = [];
@@ -18,7 +20,7 @@ function history(atHours: number[], prices: number[], from = 0, to = 24): PriceH
   }
   if (next <= to) gaps.push({ fromHour: next, toHour: to });
   return {
-    quote: "divine", fromHour: from, toHour: to, points, gaps,
+    quote, fromHour: from, toHour: to, points, gaps,
     coverage: points.length ? { firstAt: points[0]!.at, lastAt: points.at(-1)!.at, count: points.length } : null,
     min: prices.length ? Math.min(...prices) : null, max: prices.length ? Math.max(...prices) : null,
   };
@@ -177,4 +179,12 @@ test("cache-adjusted evidence times leave chart geometry and real gaps unchanged
   const original = renderMarketChart(series, "UTC", 0x55aadd)!;
   const cached = renderMarketChart(shifted, "UTC", 0x55aadd)!;
   assert.deepEqual(cached.bytes, original.bytes);
+});
+
+test("renderer supports Chaos Orb charts", () => {
+  const image = renderMarketChart(history([1, 2, 3], [8, 9.5, 10], 1, 3, "chaos"), "Europe/Riga", 0x55aadd);
+  assert.ok(image);
+  assert.match(image.description!, /^Chaos Orb price chart/);
+  const raster = decoded(image, 240);
+  assert.equal(raster.byteLength, (800 * 3 + 1) * 240);
 });

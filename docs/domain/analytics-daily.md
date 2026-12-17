@@ -4,7 +4,7 @@ Canonical reference for `src/market-analytics/` and `src/daily/`.
 
 ## Service Contract & Core Currency
 
-`MarketAnalytics` (`src/market-analytics/service.ts`) reads catalog, observations, source health, and per-sample rates within one SQLite read snapshot (`daily(now)`, `coreRates(now)`, `item(variantKey, now)`, `history(variantKey, period, now)`).
+`MarketAnalytics` (`src/market-analytics/service.ts`) reads catalog, observations, source health, and per-sample rates within one SQLite read snapshot (`daily(now)`, `coreRates(now)`, `exchangeRates(now)`, `item(variantKey, now, quoteOverride?)`, `history(variantKey, period, now, quoteOverride?)`).
 
 Core Currency (fixed order, never activity-gated, native quote units):
 
@@ -17,11 +17,11 @@ Core Currency (fixed order, never activity-gated, native quote units):
 | `Orb of Annulment` | `Exalted Orb` | Auto-switches to `Div` when observation-time Divine value `≥ 1 Div` (otherwise `Ex`) |
 | `Mirror of Kalandra` | `Divine Orb` | `Div` |
 
-Alerts and calibration use the canonical quotes in the table. Daily `Currency Exchange`, `!poe rates`, `!poe price`, `!poe history`, `!poe top`, and Chase use the valid displayed observation to choose a quote. Divine Orb uses Ex. Exalted Orb and Mirror of Kalandra use Div. Other items use Div at `≥ 1 Div`, Ex below the threshold when available, or their single available quote. Displayed deltas, chart points, and Daily exchange coverage use the selected quote with each snapshot's own rates. Price rankings still use Divine price for ordering.
+Alerts and calibration use the canonical quotes in the table. Daily `Currency Exchange`, `!poe rates`, `!poe price`, `!poe history`, `!poe top`, and Chase use the valid displayed observation to choose a quote (`Div` or `Ex`). Divine Orb uses Ex. Exalted Orb and Mirror of Kalandra use Div. Other items use Div at `≥ 1 Div`, Ex below the threshold when available, or their single available quote. Displayed deltas, chart points, and Daily exchange coverage use the selected quote with each snapshot's own rates. Price rankings still use Divine price for ordering. Daily `Currency Exchange` and `!poe rates` also append a `Divine Orb (Chaos)` row immediately after `Divine Orb` using per-snapshot `chaos` rates (`6h`/`24h`/`7d` in `!poe rates`; `24h`/`7d` in Daily). `MarketAnalytics.item` and `history` also support an explicit `quoteOverride` (`divine`, `exalted`, or `chaos`) for on-demand Market commands, converting each point at its own snapshot rate.
 
 ## Prices, Freshness & Reference Matching
 
-- General items compare in `Div` (with `Ex` display equivalent from a valid observation-time rate). Historical conversions use rates from each observation's own snapshot; missing or invalid quotes stay `N/A` (never `0`).
+- General items compare in `Div` (with `Ex` display equivalent from a valid observation-time rate; `ValuedObservation` also computes `chaos` from per-sample `sample_rates` when present). Historical conversions use rates from each observation's own snapshot; missing or invalid quotes stay `N/A` (never `0`).
 - Freshness: effective evidence age `≤ market.max_age_hours` (default `2`, inclusive). A stale or unavailable source poll blocks current calculations for that source. An item omitted from a healthy latest snapshot keeps its last-known value with `Unavailable` status.
 - Change formula: `100 × (current - ref) / ref` using unrounded finite positive `ref`. Valid equal baseline returns `0%`; missing baseline returns `N/A`.
 - Reference lookup (`6h`, `24h`, `7d`): search changed observations and valid unchanged checks within inclusive **±1 hour** of target relative to current effective timestamp, strictly predating the current point. Pick closest valid conversion (distance tie → earlier effective timestamp). Indexed query includes 1 prior acquisition bucket. Historical validity is judged at its own fetch time.
@@ -51,8 +51,8 @@ All applicable filters are AND conditions with 1-epsilon decimal tolerance. Mini
 
 - **Schedule (`src/daily/`):** once per local calendar day at `daily.time` (default `09:00`, `Europe/Riga`, DST-aware). Polls every 30s; catch-up `daily.catch_up_minutes` (default `180`, ends by local midnight). Persist local date, destination, and rendered parts in SQLite before delivery.
 - **Between leagues:** Daily skips report capture and new sends during the [discovery pause](alerts-calibration.md). After eligible discovery, publication follows the existing catch-up window and rollover rules.
-- **Layout:** 3 thematic messages (≤57 positions at defaults), 7 native embeds; split oversized themes sequentially without dropping rows:
-  1. `Currency Overview`: Currency Exchange + Currency Movers (max 12)
+- **Layout:** 3 thematic messages (≤58 positions at defaults: 7 Currency Exchange rows + up to 51 movers/boss fragments), 7 native embeds; split oversized themes sequentially without dropping rows:
+  1. `Currency Overview`: Currency Exchange + Currency Movers (max 13)
   2. `Crafting & Upgrades`: Socketables + Crafting Currency + Lineage Supports (max 30)
   3. `Equipment & Bossing`: Popular Uniques + Boss Fragments (max 15)
 - Rows: ANSI-colored tables/blocks (`Currency Exchange` 4-column `Currency / Price / 24h / 7d` with `+xx%(+yy)` deltas; Movers `% change  price  item` with separate `▲ Gainers` / `▼ Losers` and full item names; `Boss Fragments` ranked ANSI rows with `Vol`), `###` theme headings with `-#` metadata subtext, Warmup badge during Warmup; no Chase/alert recaps.

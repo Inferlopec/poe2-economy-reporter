@@ -5,7 +5,7 @@
       {
         "title": "Currency Exchange",
         "color": 13938487,
-        "description": "```ansi\n\u001b[2;37mCurrency        Price  24h       7d\u001b[0m\nDivine Orb     \u001b[1;37m 12 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nChaos Orb      \u001b[1;37m 13 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nPerfect Chaos  \u001b[1;37m 14 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nPerfect Exalt  \u001b[1;37m 15 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nAnnulment      \u001b[1;37m 16 Ex\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nMirror         \u001b[1;37m17 Div\u001b[0m  \u001b[1;32m+20%(+2)\u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\n```"
+        "description": "```ansi\n\u001b[2;37mCurrency               Price  24h         7d\u001b[0m\nDivine Orb          \u001b[1;37m   12 Ex\u001b[0m  \u001b[1;32m+20%(+2)  \u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nDivine Orb (Chaos)  \u001b[1;37m20 Chaos\u001b[0m  \u001b[1;32m+11.1%(+2)\u001b[0m  \u001b[1;32m+25%(+4)\u001b[0m\nChaos Orb           \u001b[1;37m   13 Ex\u001b[0m  \u001b[1;32m+20%(+2)  \u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nPerfect Chaos       \u001b[1;37m   14 Ex\u001b[0m  \u001b[1;32m+20%(+2)  \u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nPerfect Exalt       \u001b[1;37m   15 Ex\u001b[0m  \u001b[1;32m+20%(+2)  \u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nAnnulment           \u001b[1;37m   16 Ex\u001b[0m  \u001b[1;32m+20%(+2)  \u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\nMirror              \u001b[1;37m  17 Div\u001b[0m  \u001b[1;32m+20%(+2)  \u001b[0m  \u001b[1;32m+10%(+1)\u001b[0m\n```"
       },
       {
         "color": 6583435,

@@ -248,8 +248,8 @@ test("fresh same-price observations and validations replace the PNG in place; ou
   const second = ctx.card(affordable.name);
   assert.equal(second.id, first.id);
   assert.notEqual(second.attachments[0].id, first.attachments[0].id);
-  assert.match(plain(ctx.card(noPrice.name)), /Baseline\s+N\/A/);
-  assert.match(plain(ctx.card(noPrice.name)), /Since 01 Dec\s+N\/A/);
+  assert.match(plain(ctx.card(noPrice.name)), /Baseline\s+1 Div/);
+  assert.match(plain(ctx.card(noPrice.name)), /Since 01 Dec\s+0%\s+\(0 Div\)/);
   assert.equal(ctx.server.calls.filter(call => call.method === "PATCH" && call.path.endsWith(first.id) && call.upload).length, 1);
 
   ctx.at(start + 2 * HOUR);
@@ -635,4 +635,71 @@ test("Chase v9 upgrades in place and rebases once when the first fresh price is 
   assert.equal(ctx.card(affordable.name).id, first.id);
   assert.match(plain(ctx.card(affordable.name)), /Since 02 Dec\s+\+300%\s+\(\+1\.5 Div\)/);
   assert.equal(ctx.store.chase.list()[0].baselineDivine, 0.5);
+});
+
+test("Chase cards show (≈Chaos) for <1 Div and Divine Orb while keeping baselines, charts, and Chase index untouched", async t => {
+  const ctx = setup(t);
+  ctx.at(start + HOUR);
+  sample(ctx.store, ctx.league, "Currency", "exchange", ctx.now(), [
+    { id: "divine", name: "Divine Orb", price: 1, activity: 8000 },
+    { id: "chaos", name: "Chaos Orb", price: 0.05, activity: 5000 },
+    { id: "perfect-chaos-orb", name: "Perfect Chaos Orb", price: 0.5, activity: 1200 },
+    { id: "perfect-exalted-orb", name: "Perfect Exalted Orb", price: 2.5, activity: 900 },
+  ], "divine", { divine: 1, exalted: 400, chaos: 20 });
+
+  ctx.run("!poe chase add Divine Orb");
+  ctx.run("!poe chase add Chaos Orb");
+  ctx.run("!poe chase add Perfect Chaos Orb");
+  ctx.run("!poe chase add Perfect Exalted Orb");
+  await ctx.refresh();
+
+  assert.match(plain(ctx.card("Divine Orb")), /### 400 Ex \(≈20 Chaos\)\n/);
+  assert.match(plain(ctx.card("Divine Orb")), /Baseline\s+400 Ex/);
+  assert.match(plain(ctx.card("Chaos Orb")), /### 20 Ex\n/);
+  assert.match(plain(ctx.card("Perfect Chaos Orb")), /### 200 Ex \(≈10 Chaos\)\n/);
+  assert.match(plain(ctx.card("Perfect Chaos Orb")), /Baseline\s+200 Ex/);
+  assert.match(plain(ctx.card("Perfect Exalted Orb")), /### 2\.5 Div\n/);
+  assert.match(plain(ctx.card("Perfect Exalted Orb")), /Baseline\s+2\.5 Div/);
+
+  for (const description of [ctx.index().embeds[0].description, ctx.run("!poe chase list").embeds[0].description]) {
+    assert.doesNotMatch(description, /≈/);
+    assert.doesNotMatch(description, /Chaos\*\*/);
+    assert.doesNotMatch(description, /in Chaos/);
+    assert.match(description, /Divine Orb.*400 Ex/);
+    assert.match(description, /Perfect Chaos Orb.*200 Ex/);
+    assert.match(description, /Perfect Exalted Orb.*2\.5 Div/);
+  }
+});
+
+test("legacy 0.4.1 Chase entries with baselineAt set and null prices rebase when fresh prices arrive", async t => {
+  const ctx = setup(t, true);
+  ctx.run("!poe chase add Affordable Rune");
+  ctx.run("!poe chase add Unpriced Rune");
+  await ctx.refresh();
+
+  // Simulate legacy 0.4.1 SQLite state: Unpriced Rune stored baselineAt = start with both baseline prices NULL.
+  const entries = ctx.store.chase.list();
+  const affordableEntry = entries.find(e => e.itemKey.includes("affordable-rune"))!;
+  const unpricedEntry = entries.find(e => e.itemKey.includes("priceless-rune"))!;
+  ctx.restart(db => {
+    db.prepare("UPDATE chase_entries SET baselineAt = ?, baselineDivine = NULL, baselineExalted = NULL WHERE id = ?")
+      .run(start, unpricedEntry.id);
+  });
+
+  ctx.at(start + HOUR);
+  sample(ctx.store, ctx.league, "Runes", "exchange", ctx.now(), [
+    { ...affordable, price: 0.05 },
+    { ...noPrice, price: 2 },
+  ]);
+  await ctx.refresh();
+
+  const updated = ctx.store.chase.list();
+  const rebased = updated.find(e => e.id === unpricedEntry.id)!;
+  const preserved = updated.find(e => e.id === affordableEntry.id)!;
+  assert.deepEqual(preserved, affordableEntry);
+  assert.equal(rebased.baselineAt, ctx.now());
+  assert.equal(rebased.baselineDivine, 2);
+  assert.equal(rebased.baselineExalted, 800);
+  assert.match(plain(ctx.card(noPrice.name)), /Baseline\s+2 Div/);
+  assert.match(plain(ctx.card(noPrice.name)), /Since 01 Dec\s+0%\s+\(0 Div\)/);
 });

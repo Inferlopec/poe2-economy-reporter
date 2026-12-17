@@ -15,6 +15,7 @@ import type {
 import { diagnosticsWindowMs } from "./request-policy.js";
 import type { ProviderRequestJournal, ProviderState, ProviderStop } from "./request-policy.js";
 import { toQuote } from "./quotes.js";
+import type { PriceCurrency } from "./quotes.js";
 import { coreCurrencies } from "./taxonomy.js";
 
 export const databaseName = "market.sqlite";
@@ -147,6 +148,26 @@ function readItem(row: CatalogRow): MarketItem {
     mechanics: JSON.parse(row.mechanics) as MarketItem["mechanics"],
   };
 }
+
+const quoteFilter = (quote?: PriceCurrency | "any_quote"): { sql: string; params: string[] } => {
+  if (!quote) return { sql: "", params: [] };
+  if (quote === "any_quote") {
+    return {
+      sql: `AND o.price IS NOT NULL AND s.priceUnit IS NOT NULL AND (
+        s.priceUnit IN ('divine', 'exalted')
+        OR EXISTS (SELECT 1 FROM sample_rates r WHERE r.sampleId = s.id AND r.quote IN ('divine', 'exalted'))
+      )`,
+      params: [],
+    };
+  }
+  return {
+    sql: `AND o.price IS NOT NULL AND s.priceUnit IS NOT NULL AND (
+      s.priceUnit = ?
+      OR EXISTS (SELECT 1 FROM sample_rates r WHERE r.sampleId = s.id AND r.quote = ?)
+    )`,
+    params: [quote, quote],
+  };
+};
 
 const observationFields = `
   l.id AS leagueId, l.generation AS leagueGeneration,
@@ -504,18 +525,20 @@ export class MarketStore implements ProviderRequestJournal {
     return row ? readItem(row) : null;
   }
 
-  history(league: CurrentLeague, key: string, fromHour = 0, toHour = Number.MAX_SAFE_INTEGER) {
+  history(league: CurrentLeague, key: string, fromHour = 0, toHour = Number.MAX_SAFE_INTEGER, quote?: PriceCurrency) {
+    const filter = quoteFilter(quote);
     return this.db.prepare(`
       SELECT ${observationFields}
       FROM catalog c JOIN observations o ON o.itemId = c.id JOIN samples s ON s.id = o.sampleId
       CROSS JOIN current_league l
-      WHERE c.key = ? AND o.hour BETWEEN ? AND ? AND l.generation = ? AND l.id = ?
+      WHERE c.key = ? AND o.hour BETWEEN ? AND ? AND l.generation = ? AND l.id = ? ${filter.sql}
       ORDER BY o.hour
-    `).iterate(key, fromHour, toHour, league.generation, league.id) as IterableIterator<StoredObservation>;
+    `).iterate(key, fromHour, toHour, league.generation, league.id, ...filter.params) as IterableIterator<StoredObservation>;
   }
 
   *validatedHistory(league: CurrentLeague, key: string, fromHour: number, toHour: number, asOf: number,
-    newestFirst = false) {
+    newestFirst = false, quote?: PriceCurrency | "any_quote") {
+    const filter = quoteFilter(quote);
     const rows = this.db.prepare(`
       SELECT ${observationFields},
         p.hour AS validationHour, p.checkedAt, p.lastChangedAt, p.status, p.fingerprint,
@@ -527,9 +550,9 @@ export class MarketStore implements ProviderRequestJournal {
       JOIN observations o ON o.itemId = c.id AND o.hour = s.hour AND o.sampleId = s.id
       CROSS JOIN current_league l
       WHERE c.key = ? AND p.hour BETWEEN ? AND ? AND p.checkedAt <= ? AND p.status = 'unchanged'
-        AND l.generation = ? AND l.id = ?
+        AND l.generation = ? AND l.id = ? ${filter.sql}
       ORDER BY p.hour ${newestFirst ? "DESC" : "ASC"}
-    `).iterate(key, fromHour, toHour, asOf, league.generation, league.id) as IterableIterator<
+    `).iterate(key, fromHour, toHour, asOf, league.generation, league.id, ...filter.params) as IterableIterator<
       StoredObservation & {
         validationHour: number; checkedAt: number; lastChangedAt: number | null;
         status: string; fingerprint: string | null; validationHttpDate: number | null; validationCacheAge: number | null;
@@ -543,14 +566,15 @@ export class MarketStore implements ProviderRequestJournal {
     }
   }
 
-  itemObservationsNewestFirst(league: CurrentLeague, key: string, asOf: number) {
+  itemObservationsNewestFirst(league: CurrentLeague, key: string, asOf: number, quote?: PriceCurrency | "any_quote") {
+    const filter = quoteFilter(quote);
     return this.db.prepare(`
       SELECT ${observationFields}
       FROM catalog c JOIN observations o ON o.itemId = c.id JOIN samples s ON s.id = o.sampleId
       CROSS JOIN current_league l
-      WHERE c.key = ? AND s.fetchedAt <= ? AND l.generation = ? AND l.id = ?
+      WHERE c.key = ? AND s.fetchedAt <= ? AND l.generation = ? AND l.id = ? ${filter.sql}
       ORDER BY o.hour DESC
-    `).iterate(key, asOf, league.generation, league.id) as IterableIterator<StoredObservation>;
+    `).iterate(key, asOf, league.generation, league.id, ...filter.params) as IterableIterator<StoredObservation>;
   }
 
   latestSourceObservations(league: CurrentLeague, source: MarketSource, asOf: number, key?: string) {

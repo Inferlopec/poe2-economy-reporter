@@ -4,13 +4,13 @@ import type { Message, RichEmbed } from "../fluxer/message.js";
 import type { AnalyticsConfig } from "../market-analytics/config.js";
 import {
   ANSI, ansiBlock, ansiSigned, formatAmount, formatDateSpan, formatDayMonth,
-  formatNumber, formatPercent, formatShortTime, formatSignedAmount, quoteUnit,
+  formatNumber, formatPercent, formatShortTime, formatSignedAmount, meetsDivineThreshold, quoteUnit,
 } from "../market-analytics/display.js";
 import type { PriceChange, PriceHistory, ValuedObservation } from "../market-analytics/prices.js";
 import { eligibility } from "../market-analytics/ranking.js";
 import type { HistoryPeriod, ItemAnalysis, PriceStatus } from "../market-analytics/service.js";
 import type { MarketGroup } from "../market-data/model.js";
-import type { PriceQuote } from "../market-data/quotes.js";
+import type { PriceCurrency } from "../market-data/quotes.js";
 import { renderMarketChart } from "./chart.js";
 import type { MarketChartOptions } from "./chart.js";
 import { itemLabel } from "./search.js";
@@ -19,12 +19,13 @@ export interface CardOptions {
   timezone: string;
   colors: Readonly<Record<MarketGroup, number>>;
   analytics: AnalyticsConfig;
+  showChaosEquivalent?: boolean;
 }
 
 export interface ChaseTrackingInfo {
   baselineAt: number | null;
   baseline: number | null;
-  quote: PriceQuote;
+  quote: PriceCurrency;
   percent: number | null;
   absolute: number | null;
   activeLabel?: string;
@@ -47,7 +48,7 @@ export function label(value: string, limit: number): string {
     : safeText(clean.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "") + "…");
 }
 
-export function amount(value: number | null | undefined, quote: PriceQuote): string {
+export function amount(value: number | null | undefined, quote: PriceCurrency): string {
   return formatAmount(value, quote);
 }
 
@@ -57,9 +58,23 @@ export function changeLabel(change: PriceChange | null): string {
   return `${percent > 0 ? "▲ " : percent < 0 ? "▼ " : ""}${formatPercent(percent)}`;
 }
 
-export function quotedPrice(analysis: ItemAnalysis, value: ValuedObservation | null): string {
+export function quotedPrice(analysis: ItemAnalysis<PriceCurrency>, value: ValuedObservation | null): string {
   const quote = analysis.displayQuote;
   return formatAmount(value?.[quote], quote);
+}
+
+export function chaosEquivalent(analysis: ItemAnalysis<PriceCurrency>, value: ValuedObservation | null): string | null {
+  if (!value || value.chaos == null || !Number.isFinite(value.chaos) || value.chaos <= 0) return null;
+  if (analysis.displayQuote === "chaos") return null;
+  const displayed = value[analysis.displayQuote];
+  if (displayed == null || !Number.isFinite(displayed) || displayed <= 0) return null;
+  const { item } = analysis;
+  if (item.group === "core_currency" && item.sourceId === "chaos") return null;
+  const isDivineOrb = item.group === "core_currency" && item.sourceId === "divine";
+  const isExaltedOrb = item.group === "currency_movers" && item.sourceId === "exalted";
+  const isSubDivineExalted = analysis.displayQuote === "exalted" &&
+    !(value.divine !== null && meetsDivineThreshold(value.divine));
+  return isDivineOrb || isExaltedOrb || isSubDivineExalted ? formatAmount(value.chaos, "chaos") : null;
 }
 
 function safeThumbnail(url: string | null): RichEmbed["thumbnail"] {
@@ -94,7 +109,7 @@ function changeRow(horizon: string, change: PriceChange | null): string {
 }
 
 export function buildItemCard(
-  analysis: ItemAnalysis, history: PriceHistory | null, period: HistoryPeriod, now: number, options: CardOptions,
+  analysis: ItemAnalysis<PriceCurrency>, history: PriceHistory | null, period: HistoryPeriod, now: number, options: CardOptions,
   retainedCoverage?: string, chartTitle?: string, chase?: ChaseTrackingInfo,
 ): Message {
   const { item, current, lastKnown: value, displayStatus } = analysis;
@@ -134,7 +149,9 @@ export function buildItemCard(
     .map(part => label(part!, 80)).join(" · ");
   const subtitleParts = [category, label(analysis.league.name, 100), ...(chase?.activeLabel ? [chase.activeLabel] : [])];
 
-  const heroPriceText = quotedPrice(analysis, value);
+  const basePrice = quotedPrice(analysis, value);
+  const chaosEq = options.showChaosEquivalent ? chaosEquivalent(analysis, value) : null;
+  const heroPriceText = chaosEq ? `${basePrice} (≈${chaosEq})` : basePrice;
   const heroLine = `### ${heroPriceText}${lastKnown ? " (last known)" : ""}`;
 
   const perfLines = [

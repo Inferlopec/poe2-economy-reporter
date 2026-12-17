@@ -3,7 +3,7 @@ import { observationTime, sampleFreshnessAt } from "../market-data/evidence.js";
 import { marketHour } from "../market-data/model.js";
 import type { ActivityKind } from "../market-data/model.js";
 import { toQuote } from "../market-data/quotes.js";
-import type { PriceQuote } from "../market-data/quotes.js";
+import type { PriceCurrency } from "../market-data/quotes.js";
 import type { StoredObservation } from "../market-data/store.js";
 
 export type Activity = { kind: ActivityKind; value: number };
@@ -12,7 +12,7 @@ export type PricePoint = {
   observation: StoredObservation;
   at: number;
   timeBasis: TimeBasis | "revalidated";
-  quote: PriceQuote;
+  quote: PriceCurrency;
   price: number;
   divine?: number | null;
 };
@@ -24,6 +24,7 @@ export interface ValuedObservation {
   validatedAt?: number;
   divine: number | null;
   exalted: number | null;
+  chaos: number | null;
   activity: Activity | null;
 }
 
@@ -61,10 +62,11 @@ export function valueObservation(
     observation, at, timeBasis, ...(validatedAt === undefined ? {} : { validatedAt }), activity: normalizedActivity,
     divine: positive(price) ? toQuote(price, priceUnit, "divine", rates.get("divine")) : null,
     exalted: positive(price) ? toQuote(price, priceUnit, "exalted", rates.get("exalted")) : null,
+    chaos: positive(price) ? toQuote(price, priceUnit, "chaos", rates.get("chaos")) : null,
   };
 }
 
-export function point(value: ValuedObservation | null, quote: PriceQuote): PricePoint | null {
+export function point(value: ValuedObservation | null, quote: PriceCurrency): PricePoint | null {
   const price = value?.[quote];
   if (!value || !positive(price)) return null;
   const { observation, at, timeBasis, validatedAt, divine } = value;
@@ -121,7 +123,7 @@ export interface Gap {
 }
 
 export interface PriceHistory {
-  quote: PriceQuote;
+  quote: PriceCurrency;
   fromHour: number;
   toHour: number;
   points: PricePoint[];
@@ -137,7 +139,7 @@ export function historyPointHour(point: PricePoint): number {
 }
 
 export function summarizeHistory(
-  points: Iterable<PricePoint>, quote: PriceQuote, fromHour: number, toHour: number,
+  points: Iterable<PricePoint>, quote: PriceCurrency, fromHour: number, toHour: number,
 ): PriceHistory {
   const history = [...points].filter((p) => {
     const hour = historyPointHour(p);

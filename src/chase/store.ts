@@ -122,7 +122,7 @@ export class ChaseStore {
   rebase(entry: ChaseEntry, baseline: ChaseBaseline): void {
     this.db.prepare(`
       UPDATE chase_entries SET baselineAt = ?, baselineDivine = ?, baselineExalted = ?
-      WHERE id = ? AND generation = ? AND baselineAt IS NULL
+      WHERE id = ? AND generation = ? AND (baselineAt IS NULL OR (baselineDivine IS NULL AND baselineExalted IS NULL))
     `).run(baseline.baselineAt, baseline.baselineDivine, baseline.baselineExalted, entry.id, entry.generation);
   }
 

@@ -33,7 +33,7 @@ export function buildChaseCard(
     history,
     "7d",
     now,
-    options,
+    { ...options, showChaosEquivalent: true },
     retainedCoverage,
     label(itemLabel(item.item), 115),
     {

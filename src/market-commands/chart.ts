@@ -1,7 +1,7 @@
 import { marketDataAttribution } from "../market-data/attribution.js";
 import { deflateSync } from "node:zlib";
 import { HOUR } from "../shared.js";
-import { formatAmount, formatTime } from "../market-analytics/display.js";
+import { formatAmount, formatTime, quoteUnit } from "../market-analytics/display.js";
 import { historyPointHour } from "../market-analytics/prices.js";
 import type { PriceHistory } from "../market-analytics/prices.js";
 import type { PngAttachment } from "../fluxer/message.js";
@@ -357,7 +357,7 @@ export function renderMarketChart(
   }, 0);
   const accent: RGB = (luminance(rgb) + 0.05) / (luminance(colors.panel) + 0.05) >= 3
     ? rgb : [Math.max(112, rgb[0]), Math.max(112, rgb[1]), Math.max(112, rgb[2])];
-  const unit = history.quote === "divine" ? "Div" : "Ex";
+  const unit = quoteUnit(history.quote);
   const latest = valid[valid.length - 1]!;
 
   // Compact top header bar
@@ -547,6 +547,6 @@ export function renderMarketChart(
   return {
     filename: "market-history.png",
     bytes: raster.png(),
-    description: `${title ? `${title} — ` : ""}${history.quote === "divine" ? "Divine Orb" : "Exalted Orb"} price chart, ${evidence}, available ${coverage}. Gaps are shown without connecting prices. ${marketDataAttribution}.`,
+    description: `${title ? `${title} — ` : ""}${history.quote === "chaos" ? "Chaos Orb" : history.quote === "divine" ? "Divine Orb" : "Exalted Orb"} price chart, ${evidence}, available ${coverage}. Gaps are shown without connecting prices. ${marketDataAttribution}.`,
   };
 }

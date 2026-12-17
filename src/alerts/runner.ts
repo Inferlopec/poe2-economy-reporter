@@ -24,6 +24,8 @@ const phaseOf = (warmup: Warmup) => warmup.phase ?? warmup.state;
 
 function toOutcomeInput(signal: AlertSignal, outcome: AlertOutcomeKind): AlertOutcomeInput {
   const { change, activity } = signal;
+  const { quote } = change.current;
+  if (quote === "chaos") throw Error("Unexpected Chaos alert quote");
   return {
     type: signal.type,
     marketGroup: signal.group,
@@ -31,7 +33,7 @@ function toOutcomeInput(signal: AlertSignal, outcome: AlertOutcomeKind): AlertOu
     itemName: signal.item.name,
     variant: signal.item.variant,
     direction: signal.direction,
-    quote: change.current.quote,
+    quote,
     prevPrice: change.reference.price,
     currPrice: change.current.price,
     percent: change.percent,

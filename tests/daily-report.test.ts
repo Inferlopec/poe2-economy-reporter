@@ -10,7 +10,7 @@ import { dailyExample } from "./fixtures/daily-example.ts";
 const now = Date.UTC(2026, 10, 30, 7);
 const options = marketConfig().daily;
 
-test("Daily defaults render exactly three themes and all 57 configured positions", () => {
+test("Daily defaults render exactly three themes and all 58 configured positions", () => {
   const messages = buildDailyReport(dailyExample(now), now, options);
   const golden = JSON.parse(readFileSync(new URL("./fixtures/daily-full.json", import.meta.url), "utf8"));
   assert.deepEqual(messages, golden);
@@ -22,16 +22,17 @@ test("Daily defaults render exactly three themes and all 57 configured positions
 
   const currencyPlain = stripAnsi(messages[0].embeds[0].description);
   const currencyRows = currencyPlain.split("\n").filter((line) =>
-    /^(?:Divine Orb|Chaos Orb|Perfect Chaos|Perfect Exalt|Annulment|Mirror)\s+/.test(line));
-  assert.equal(currencyRows.length, 6);
+    /^(?:Divine Orb|Chaos Orb|Perfect Chaos|Perfect Exalt|Annulment|Mirror)\b/.test(line));
+  assert.equal(currencyRows.length, 7);
   assert.match(currencyRows[0], /^Divine Orb\s+12 Ex\s+\+20%\(\+2\)\s+\+10%\(\+1\)/);
+  assert.match(currencyRows[1], /^Divine Orb \(Chaos\)\s+20 Chaos\s+\+11\.1%\(\+2\)\s+\+25%\(\+4\)/);
 
   const moversPlain = stripAnsi(messages[0].embeds[1].description);
   assert.ok(moversPlain.includes("%"));
   assert.ok(moversPlain.includes("Div"));
   const bossPlain = stripAnsi(messages[2].embeds[1].description);
   const bossCount = bossPlain.split("\n").filter((line) => /^\d+\.\s+/.test(line)).length;
-  assert.equal(currencyRows.length + countMovers(messages) + bossCount, 57);
+  assert.equal(currencyRows.length + countMovers(messages) + bossCount, 58);
   assert.ok(messages.every(({ content }) => content.includes("Synthetic Test League") &&
     content.includes("poe.ninja") && content.includes("Warmup")));
   assert.ok(messages.flatMap(({ embeds }) => embeds).every(({ footer }) => footer === undefined));
@@ -70,6 +71,8 @@ test("partial failure, stale data, history gaps, rates, warmup and variants are 
   data.coreRates[1].status = "missing_rate";
   data.coreRates[1].displayRate = null;
   data.coreRates[1].displayStatus = "missing_rate";
+  data.divineChaosRate.displayRate = null;
+  data.divineChaosRate.displayStatus = "missing_rate";
   data.coreRates[0].displayChanges.change24h.absolute = -2;
   data.coreRates[0].displayChanges.change24h.percent = -14.3;
   data.coreRates[0].displayChanges.change7d.absolute = 0;
@@ -83,6 +86,7 @@ test("partial failure, stale data, history gaps, rates, warmup and variants are 
   assert.match(report[0].embeds[0].footer.text, /🟡 Missing exchange rates/u);
   const corePlain = stripAnsi(report[0].embeds[0].description);
   assert.match(corePlain, /Divine Orb\s+12 Ex\s+-14\.3%\(-2\)\s+0%\(0\)/);
+  assert.match(corePlain, /Divine Orb \(Chaos\)\s+N\/A\s+N\/A\s+N\/A/);
   assert.match(corePlain, /Chaos Orb\s+N\/A\s+N\/A\s+N\/A/);
   assert.match(stripAnsi(report[2].embeds[1].description), /1\.\s+5 Div\s+N\/A\s+Vol 1,000 Div/);
   assert.ok(report[0].content.includes("Warmup"));

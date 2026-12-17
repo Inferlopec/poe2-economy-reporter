@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- Add Divine Orb in Chaos to Daily Currency Exchange and `!poe rates`.
+- Show a Chaos equivalent on eligible Market and Chase cards. Use `in chaos`, `in div`, or `in ex` with `!poe price` and `!poe history` to choose the currency for prices, changes, and charts. Historical values use each snapshot's own rates.
+- Set a Chase baseline when the first fresh price arrives for an entry added without a price. This also repairs existing entries with an empty baseline.
+
 ## 0.4.1
 
 - Track PoE 2 1.0 Forgemarks and Bloodmarks by default and include them in Crafting Currency.

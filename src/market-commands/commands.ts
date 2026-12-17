@@ -6,6 +6,7 @@ import {
 } from "../market-analytics/display.js";
 import type { HistoryPeriod, MarketAnalytics } from "../market-analytics/service.js";
 import type { CurrentLeague } from "../market-data/model.js";
+import type { PriceCurrency } from "../market-data/quotes.js";
 import { categoryHelp, marketCategory } from "./categories.js";
 import { buildItemCard, label, quotedPrice, statusLabel } from "./item-card.js";
 import type { CardOptions } from "./item-card.js";
@@ -20,6 +21,7 @@ interface Request {
 interface ItemOperation {
   command: "price" | "history" | "chase add" | "chase remove";
   period: HistoryPeriod;
+  quote?: PriceCurrency;
 }
 
 type ChaseCommands = Pick<ChaseService, "add" | "remove" | "list" | "trackedKeys">;
@@ -28,6 +30,23 @@ const topLimit = 10;
 const moverPageSize = 16;
 const isPeriod = (value: string): value is HistoryPeriod =>
   value === "24h" || value === "7d" || value === "30d" || value === "league";
+const quoteSuffixes = new Map<string, PriceCurrency>([
+  ["chaos", "chaos"],
+  ["c", "chaos"],
+  ["div", "divine"],
+  ["divine", "divine"],
+  ["ex", "exalted"],
+  ["exalt", "exalted"],
+  ["exalted", "exalted"],
+]);
+
+function stripQuoteSuffix(words: string[]): PriceCurrency | undefined {
+  if (words.length < 2 || words.at(-2)?.toLowerCase() !== "in") return undefined;
+  const resolved = quoteSuffixes.get(words.at(-1)!.toLowerCase());
+  if (!resolved) return undefined;
+  words.splice(-2, 2);
+  return resolved;
+}
 
 const shortCoreName: Record<string, string> = {
   divine: "Divine Orb",
@@ -50,10 +69,10 @@ function cleanAnsiName(value: string, limit: number): string {
 export const marketCommandUsage = {
   help: "!poe help",
   rates: "!poe rates",
-  price: "!poe price <name>",
+  price: "!poe price <name> [in chaos|div|ex]",
   movers: "!poe movers <category>",
   top: "!poe top <category>",
-  history: "!poe history <name> [24h|7d|30d|league]",
+  history: "!poe history <name> [24h|7d|30d|league] [in chaos|div|ex]",
   "chase add": "!poe chase add <name>",
   "chase remove": "!poe chase remove <name>",
   "chase list": "!poe chase list",
@@ -65,7 +84,7 @@ export const marketHelp: Message = { embeds: [{
   title: "PoE2 Economy Reporter",
   description: [
     `\`${usage.help}\` — Show this list.`,
-    `\`${usage.rates}\` — Show the six core exchange rates.`,
+    `\`${usage.rates}\` — Show core exchange rates (including Divine in Chaos).`,
     `\`${usage.price}\` — Show an item price and 7d chart.`,
     `\`${usage.movers}\` — Show eligible 24h gainers and losers.`,
     `\`${usage.top}\` — Show up to ${topLimit} items by price in Div.`,
@@ -137,12 +156,12 @@ export class MarketCommands {
   }
 
   private rates(now: number): Message[] {
-    const rates = this.analytics.coreRates(now);
-    const league = this.analytics.league(now);
-    if (!rates || !league) return noLeague();
+    const exchange = this.analytics.exchangeRates(now);
+    if (!exchange) return noLeague();
+    const { rates, league } = exchange;
     const warnings: string[] = [];
     const rows = rates.map((rate) => {
-      const name = shortCoreName[rate.id] ?? rate.name;
+      const name = rate.id === "divine-chaos" ? "Divine Orb (Chaos)" : shortCoreName[rate.id] ?? rate.name;
       const fresh = rate.displayStatus === "fresh" && rate.displayRate !== null;
       if (!fresh) {
         const status = statusLabel[rate.status];
@@ -190,11 +209,13 @@ export class MarketCommands {
   private lookup(command: ItemOperation["command"], args: string, { user, channel, now }: Request): Message[] {
     this.selections.clear(user, channel);
     const words = args.split(" ");
+    let quote = command === "price" || command === "history" ? stripQuoteSuffix(words) : undefined;
     const tail = words.at(-1)?.toLowerCase() ?? "";
     let period: HistoryPeriod = "7d";
     if (command === "history" && isPeriod(tail)) {
       period = tail;
       words.pop();
+      if (!quote) quote = stripQuoteSuffix(words);
     } else if (command === "history" && /^\d+(?:m|h|d|w|y)$/i.test(tail)) {
       return invalid(command);
     }
@@ -205,7 +226,7 @@ export class MarketCommands {
     if (!catalog) return noLeague();
     const tracked = command === "chase remove" ? this.chase?.trackedKeys(catalog.league.generation) : undefined;
     const matches = searchMarketItems(catalog.items, query, tracked);
-    const operation = { command, period };
+    const operation: ItemOperation = { command, period, ...(quote ? { quote } : {}) };
     if (!matches.length) return notice(tracked ? "No matching tracked item. Use `!poe chase list` to see the watchlist."
       : "No matching item in the current league. Try an item name or alias.");
     if (matches.length === 1) return this.show(matches[0]!.key, operation, catalog.league.generation, now);
@@ -213,9 +234,9 @@ export class MarketCommands {
     return [{ embeds: [{
       title: "Multiple item matches",
       description: matches.map((item, index) => {
-        const analysis = this.analytics.item(item.key, now);
+        const analysis = this.analytics.item(item.key, now, quote);
         const price = analysis ? quotedPrice(analysis, analysis.lastKnown) : "N/A";
-        const status = analysis && statusLabel[analysis.status];
+        const status = analysis && statusLabel[quote ? analysis.displayStatus : analysis.status];
         return `${index + 1}. **${label(itemLabel(item), 115)}** · ${label(item.source, 60)} · ${price}` +
           (status ? ` · ${status}` : "");
       }).join("\n") + `\n\n-# Use \`!poe select <number>\` within five minutes · ${marketDataLink}`,
@@ -235,13 +256,13 @@ export class MarketCommands {
   private show(key: string, operation: ItemOperation, generation: number, now: number): Message[] {
     if (operation.command === "chase add" && this.chase) return [this.chase.add(key, generation, now)];
     if (operation.command === "chase remove" && this.chase) return [this.chase.remove(key, generation, now)];
-    const analysis = this.analytics.item(key, now);
+    const analysis = this.analytics.item(key, now, operation.quote);
     if (!analysis) return notice("That item variant is no longer in the current league. Repeat your item query.");
     const { period } = operation;
     const history = period === "7d"
       ? analysis.displayRange7d
       : this.analytics.history(key, period, now, analysis.displayQuote);
-    return [buildItemCard(analysis, history, period, now, this.options)];
+    return [buildItemCard(analysis, history, period, now, { ...this.options, showChaosEquivalent: !operation.quote })];
   }
 
   private ranking(command: "top" | "movers", args: string, now: number): Message[] {
